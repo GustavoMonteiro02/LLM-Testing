@@ -1,7 +1,12 @@
+from __future__ import annotations
+
+import json
+import re
+
 from fastapi import APIRouter, HTTPException
 
-from app.agents.graph import list_local_datasets, load_dataset, load_dataset_metadata
-from app.evaluation.schemas import DatasetInfo, DatasetValidationRequest, DatasetValidationResponse
+from app.agents.graph import generated_datasets_dir, list_local_datasets, load_dataset, load_dataset_metadata
+from app.evaluation.schemas import DatasetCreateRequest, DatasetInfo, DatasetValidationRequest, DatasetValidationResponse
 
 router = APIRouter()
 
@@ -36,6 +41,37 @@ def validate_dataset(request: DatasetValidationRequest) -> DatasetValidationResp
         case_count=len(cases),
         evaluation_type=metadata["evaluation_type"],
     )
+
+
+@router.post("/datasets")
+def create_dataset(request: DatasetCreateRequest) -> dict:
+    safe_name = _safe_dataset_name(request.name)
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="Dataset name must contain letters, numbers, underscores, or hyphens.")
+    errors = _validate_cases(request.evaluation_type, request.cases)
+    if errors:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+    path = generated_datasets_dir() / f"{safe_name}.json"
+    payload = {
+        "name": safe_name,
+        "description": request.description,
+        "evaluation_type": request.evaluation_type,
+        "version": request.version,
+        "cases": request.cases,
+    }
+    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    return {
+        "name": safe_name,
+        "path": str(path),
+        "cases": len(request.cases),
+        "evaluation_type": request.evaluation_type,
+        "version": request.version,
+        "valid": True,
+    }
+
+
+def _safe_dataset_name(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_")
 
 
 def _validate_cases(evaluation_type: str, cases: list[dict]) -> list[str]:

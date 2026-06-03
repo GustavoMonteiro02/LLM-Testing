@@ -27,7 +27,7 @@ RUNTIME_SECRET_FIELDS = [
 
 
 def load_dataset(dataset_name: str) -> list[dict]:
-    path = get_settings().datasets_dir / f"{dataset_name}.json"
+    path = _dataset_path(dataset_name)
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {dataset_name}")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -35,7 +35,7 @@ def load_dataset(dataset_name: str) -> list[dict]:
 
 
 def load_dataset_metadata(dataset_name: str) -> dict:
-    path = get_settings().datasets_dir / f"{dataset_name}.json"
+    path = _dataset_path(dataset_name)
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {dataset_name}")
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -218,11 +218,29 @@ def build_evaluation_graph(db: Session):
 
 def list_local_datasets() -> list[dict]:
     datasets = []
-    for path in sorted(get_settings().datasets_dir.glob("*.json")):
+    for path in sorted(_dataset_dirs()[0].glob("*.json")) + sorted(_dataset_dirs()[1].glob("*.json")):
         metadata = load_dataset_metadata(path.stem)
         metadata["path"] = str(Path(path))
         datasets.append(metadata)
     return datasets
+
+
+def generated_datasets_dir() -> Path:
+    path = get_settings().reports_dir / "generated_datasets"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _dataset_dirs() -> tuple[Path, Path]:
+    return get_settings().datasets_dir, generated_datasets_dir()
+
+
+def _dataset_path(dataset_name: str) -> Path:
+    for directory in _dataset_dirs():
+        path = directory / f"{dataset_name}.json"
+        if path.exists():
+            return path
+    return get_settings().datasets_dir / f"{dataset_name}.json"
 
 
 def _infer_evaluation_type(dataset_name: str) -> str:

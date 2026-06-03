@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import uuid
+import re
+from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
@@ -10,8 +12,10 @@ from app.evaluation.schemas import (
     EvaluationRunRequest,
     PreflightCheck,
     PreflightResponse,
+    RagDocumentSaveRequest,
     RagIngestRequest,
     RagIngestResponse,
+    RagRetrievalPreviewRequest,
 )
 from app.rag.embeddings import embed_texts
 from app.rag.ingest import chunk_document
@@ -87,6 +91,80 @@ def ingest_rag_documents(request: RagIngestRequest) -> RagIngestResponse:
         index_name=request.pinecone_index_name or get_settings().pinecone_index_name or "",
         namespace=request.pinecone_namespace or get_settings().pinecone_namespace,
     )
+
+
+@router.get("/rag/documents")
+def list_rag_documents() -> dict:
+    docs_dir = _rag_docs_dir()
+    documents = []
+    for path in sorted(docs_dir.glob("*.md")) + sorted(docs_dir.glob("*.txt")):
+        text = path.read_text(encoding="utf-8")
+        documents.append(
+            {
+                "title": path.stem,
+                "source": str(path),
+                "characters": len(text),
+                "chunks": len(chunk_document(text)),
+                "preview": text[:240],
+                "text": text,
+            }
+        )
+    return {"documents": documents}
+
+
+@router.post("/rag/documents")
+def save_rag_document(request: RagDocumentSaveRequest) -> dict:
+    if not request.text.strip():
+        raise HTTPException(status_code=400, detail="Document text is required.")
+    docs_dir = _rag_docs_dir()
+    safe_title = _safe_file_stem(request.title or "rag_document")
+    path = docs_dir / f"{safe_title}.md"
+    path.write_text(request.text, encoding="utf-8")
+    return {
+        "title": safe_title,
+        "source": request.source,
+        "path": str(path),
+        "characters": len(request.text),
+        "chunks": len(chunk_document(request.text)),
+    }
+
+
+@router.post("/rag/retrieval-preview")
+def preview_rag_retrieval(request: RagRetrievalPreviewRequest) -> dict:
+    if not request.query.strip():
+        raise HTTPException(status_code=400, detail="Query is required.")
+    contexts = []
+    query_terms = set(re.findall(r"[a-zA-Z0-9]+", request.query.lower()))
+    for path in sorted(_rag_docs_dir().glob("*.*")):
+        if path.suffix.lower() not in {".md", ".txt"}:
+            continue
+        text = path.read_text(encoding="utf-8")
+        for index, chunk in enumerate(chunk_document(text)):
+            chunk_terms = set(re.findall(r"[a-zA-Z0-9]+", chunk.lower()))
+            overlap = len(query_terms & chunk_terms)
+            if overlap:
+                contexts.append(
+                    {
+                        "id": f"{path.stem}-{index}",
+                        "title": path.stem,
+                        "source": str(path),
+                        "chunk_index": index,
+                        "score": round(overlap / max(1, len(query_terms)), 3),
+                        "text": chunk,
+                    }
+                )
+    contexts.sort(key=lambda item: item["score"], reverse=True)
+    return {"query": request.query, "contexts": contexts[: request.top_k]}
+
+
+def _rag_docs_dir() -> Path:
+    docs_dir = get_settings().reports_dir / "rag_documents"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    return docs_dir
+
+
+def _safe_file_stem(name: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]+", "_", name.strip()).strip("_") or "rag_document"
 
 
 def _provider_check(request: EvaluationRunRequest) -> PreflightCheck:

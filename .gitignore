@@ -9,4 +9,7 @@ venv/
 .env
 *.db
 reports/run_*.md
+reports/rag_documents/
+reports/generated_datasets/
+datasets/generated_*.json
 .DS_Store

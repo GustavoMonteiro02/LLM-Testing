@@ -172,6 +172,14 @@ class DatasetValidationRequest(BaseModel):
     dataset_name: str
 
 
+class DatasetCreateRequest(BaseModel):
+    name: str
+    description: str = ""
+    evaluation_type: EvaluationType
+    version: str = "v1"
+    cases: list[dict[str, Any]]
+
+
 class DatasetValidationResponse(BaseModel):
     dataset_name: str
     valid: bool
@@ -190,6 +198,28 @@ class PreflightResponse(BaseModel):
     ready: bool
     checks: list[PreflightCheck]
     next_steps: list[str] = []
+
+
+class PromptABRequest(BaseModel):
+    base_request: EvaluationRunRequest
+    prompt_a_name: str
+    prompt_a_version: str
+    prompt_b_name: str
+    prompt_b_version: str
+
+
+class RegressionGateRequest(BaseModel):
+    min_average_score: float = Field(default=0.8, ge=0.0, le=1.0)
+    max_failed_cases: int = Field(default=0, ge=0)
+    max_estimated_cost: float = Field(default=1.0, ge=0.0)
+    max_average_latency_ms: float = Field(default=10_000.0, ge=0.0)
+    block_high_risk_guardrails: bool = True
+
+
+class RerunFailuresRequest(BaseModel):
+    provider_api_key: Optional[str] = None
+    use_mock_retriever: Optional[bool] = None
+    use_mock_tools: Optional[bool] = None
 
 
 class RagIngestDocument(BaseModel):
@@ -214,3 +244,14 @@ class RagIngestResponse(BaseModel):
     chunks: int
     index_name: str
     namespace: Optional[str] = None
+
+
+class RagDocumentSaveRequest(BaseModel):
+    title: str
+    text: str
+    source: str = "ui"
+
+
+class RagRetrievalPreviewRequest(BaseModel):
+    query: str
+    top_k: int = Field(default=3, ge=1)

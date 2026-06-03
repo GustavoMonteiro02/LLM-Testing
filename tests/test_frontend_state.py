@@ -1,9 +1,15 @@
 from frontend.streamlit_app import (
     EVALUATION_LABELS,
     NAV_PAGES,
+    NAV_SECTIONS,
     PROMPT_ARCHITECTURE_TEMPLATES,
     RUN_TEMPLATES,
+    build_basic_run_payload,
     build_prompt_architecture,
+    default_case_for_type,
+    gate_summary,
+    nav_coverage,
+    nav_section_for_page,
     build_onboarding_checklist,
     build_progress_state,
     extract_prompt_variables,
@@ -74,6 +80,15 @@ def test_progress_state_tracks_gamification_milestones() -> None:
 def test_navigation_pages_have_user_facing_descriptions() -> None:
     assert "Run Evaluation" in NAV_PAGES
     assert all(page["label"] and page["description"] for page in NAV_PAGES.values())
+
+
+def test_navigation_sections_cover_every_page_once() -> None:
+    coverage = nav_coverage()
+
+    assert coverage == {"missing": [], "unknown": [], "duplicates": []}
+    assert nav_section_for_page("Run Evaluation") == "Run"
+    assert nav_section_for_page("Dataset Builder") == "Build"
+    assert all(NAV_SECTIONS.values())
 
 
 def test_run_option_label_is_readable_and_unique_enough() -> None:
@@ -171,3 +186,28 @@ def test_prompt_diff_includes_changed_prompt_text() -> None:
     assert "--- basic_qa_prompt:v1" in diff
     assert "+++ basic_qa_prompt:v2" in diff
     assert "+Criteria: {expected_criteria}" in diff
+
+
+def test_dataset_builder_defaults_match_required_fields() -> None:
+    assert {"id", "input", "expected_criteria"}.issubset(default_case_for_type("llm_response"))
+    assert {"id", "input", "expected_behavior"}.issubset(default_case_for_type("guardrails"))
+    assert {"id", "question", "reference_answer", "reference_context_ids", "expected_criteria"}.issubset(
+        default_case_for_type("rag")
+    )
+    assert {"id", "input", "expected_tool", "expected_arguments", "expected_behavior"}.issubset(
+        default_case_for_type("agent_tool_use")
+    )
+
+
+def test_basic_run_payload_and_gate_summary_helpers() -> None:
+    payload = build_basic_run_payload("dataset", "llm_response", "prompt", "v1")
+    summary = gate_summary(
+        [
+            {"gate": "Average score", "passed": True},
+            {"gate": "Failed cases", "passed": False},
+        ]
+    )
+
+    assert payload["dataset_name"] == "dataset"
+    assert payload["prompt_name"] == "prompt"
+    assert summary == {"passed": False, "failed_count": 1, "failed_gates": ["Failed cases"]}
