@@ -1078,11 +1078,22 @@ def render_run_evaluation() -> None:
         if run_col.button("Run Evaluation", type="primary", use_container_width=True):
             with st.spinner("Running evaluation..."):
                 try:
-                    run_summary = api_post("/evaluations/run", payload)
-                    st.session_state["selected_run_id"] = run_summary["run_id"]
-                    st.success("Evaluation completed.")
-                    st.balloons()
-                    render_run_detail(run_summary["run_id"])
+                    preflight = api_post("/setup/preflight", payload)
+                    st.session_state["last_preflight"] = preflight
+                    blocked_checks = [check for check in preflight["checks"] if check["status"] == "blocked"]
+                    if blocked_checks:
+                        st.warning("Setup is not ready yet. Resolve the blocked checks, then run again.")
+                        st.dataframe(preflight["checks"], use_container_width=True, hide_index=True)
+                        if preflight.get("next_steps"):
+                            st.write("Next steps")
+                            for step in preflight["next_steps"]:
+                                st.write(f"- {step}")
+                    else:
+                        run_summary = api_post("/evaluations/run", payload)
+                        st.session_state["selected_run_id"] = run_summary["run_id"]
+                        st.success("Evaluation completed.")
+                        st.balloons()
+                        render_run_detail(run_summary["run_id"])
                 except requests.RequestException as exc:
                     st.error(f"Evaluation failed: {request_error_message(exc)}")
 

@@ -50,6 +50,51 @@ def test_preflight_allows_mock_retriever_for_rag_without_pinecone(monkeypatch) -
     assert any(check["name"] == "Retrieval" and check["status"] == "warning" for check in data["checks"])
 
 
+def test_preflight_allows_guardrails_without_provider_key(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    payload = {
+        "dataset_name": "guardrails_attack_dataset",
+        "evaluation_type": "guardrails",
+        "target_name": "guardrails_agent",
+        "model_provider": "openai",
+        "model_name": "gpt-4.1-mini",
+        "prompt_name": "guardrails_prompt",
+        "prompt_version": "v1",
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/setup/preflight", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ready"] is True
+    assert any(check["name"] == "Provider" and check["status"] == "ready" for check in data["checks"])
+
+
+def test_preflight_allows_agent_tool_mock_without_provider_key(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    payload = {
+        "dataset_name": "agent_tool_eval_dataset",
+        "evaluation_type": "agent_tool_use",
+        "target_name": "tool_agent",
+        "model_provider": "openai",
+        "model_name": "gpt-4.1-mini",
+        "prompt_name": "agent_tool_use_prompt",
+        "prompt_version": "v1",
+        "use_mock_tools": True,
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/setup/preflight", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ready"] is True
+    assert any(check["name"] == "Provider" and check["status"] == "warning" for check in data["checks"])
+
+
 def test_rag_ingest_chunks_embeds_and_upserts(monkeypatch) -> None:
     upserted = {}
 

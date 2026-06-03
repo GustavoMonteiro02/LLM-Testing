@@ -168,6 +168,19 @@ def _safe_file_stem(name: str) -> str:
 
 
 def _provider_check(request: EvaluationRunRequest) -> PreflightCheck:
+    if request.evaluation_type == "guardrails":
+        return PreflightCheck(
+            name="Provider",
+            status="ready",
+            detail="Guardrails evaluation uses local policy checks; no provider key is required.",
+        )
+    if request.evaluation_type == "agent_tool_use" and request.use_mock_tools:
+        return PreflightCheck(
+            name="Provider",
+            status="warning",
+            detail="Mock tool answers are enabled; provider calls are skipped for this run.",
+        )
+
     settings = get_settings()
     has_key = bool(request.provider_api_key)
     if request.model_provider == "openai":
