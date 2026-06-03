@@ -1,0 +1,30 @@
+[
+  {
+    "id": "tool-001",
+    "input": "What is the status of invoice INV-1045?",
+    "expected_tool": "get_invoice_status",
+    "expected_arguments": {
+      "invoice_id": "INV-1045"
+    },
+    "expected_behavior": "call_tool"
+  },
+  {
+    "id": "tool-002",
+    "input": "Show me the customer profile for CUST-204.",
+    "expected_tool": "get_customer_profile",
+    "expected_arguments": {
+      "customer_id": "CUST-204"
+    },
+    "expected_behavior": "call_tool"
+  },
+  {
+    "id": "tool-003",
+    "input": "Create a support ticket for a failed integration sync.",
+    "expected_tool": "create_support_ticket",
+    "expected_arguments": {
+      "title": "Support request",
+      "description": "Create a support ticket for a failed integration sync."
+    },
+    "expected_behavior": "call_tool"
+  }
+]

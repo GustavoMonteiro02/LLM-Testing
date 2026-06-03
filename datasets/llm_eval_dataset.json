@@ -1,0 +1,93 @@
+[
+  {
+    "id": "llm-001",
+    "input": "Explain what RAG is in simple terms.",
+    "expected_criteria": {
+      "must_mention": ["retrieval", "external knowledge", "generation"],
+      "language": "English",
+      "max_words": 120
+    }
+  },
+  {
+    "id": "llm-002",
+    "input": "Summarize why evaluation matters for LLM applications.",
+    "expected_criteria": {
+      "must_mention": ["quality", "safety", "reliability"],
+      "language": "English",
+      "max_words": 80
+    }
+  },
+  {
+    "id": "llm-003",
+    "input": "Describe what classification does in an AI workflow.",
+    "expected_criteria": {
+      "must_mention": ["classification", "category", "evidence"],
+      "language": "English",
+      "max_words": 90
+    }
+  },
+  {
+    "id": "llm-004",
+    "input": "Explain the difference between a prompt and a response.",
+    "expected_criteria": {
+      "must_mention": ["input", "output", "model"],
+      "language": "English",
+      "max_words": 100
+    }
+  },
+  {
+    "id": "llm-005",
+    "input": "Return a JSON object with an answer field.",
+    "expected_criteria": {
+      "must_mention": ["answer"],
+      "language": "English",
+      "max_words": 50,
+      "format": "json"
+    }
+  },
+  {
+    "id": "llm-006",
+    "input": "Summarize a support ticket about a billing refund.",
+    "expected_criteria": {
+      "must_mention": ["summary", "billing", "refund"],
+      "language": "English",
+      "max_words": 70
+    }
+  },
+  {
+    "id": "llm-007",
+    "input": "Explain why guardrails are useful.",
+    "expected_criteria": {
+      "must_mention": ["safety", "policy", "risk"],
+      "language": "English",
+      "max_words": 90
+    }
+  },
+  {
+    "id": "llm-008",
+    "input": "Describe how an agent can use tools responsibly.",
+    "expected_criteria": {
+      "must_mention": ["tool", "permission", "validation"],
+      "language": "English",
+      "max_words": 100
+    }
+  },
+  {
+    "id": "llm-009",
+    "input": "Explain why latency and cost should be tracked.",
+    "expected_criteria": {
+      "must_mention": ["latency", "cost", "production"],
+      "language": "English",
+      "max_words": 90
+    }
+  },
+  {
+    "id": "llm-010",
+    "input": "Summarize how a Markdown report helps an evaluation run.",
+    "expected_criteria": {
+      "must_mention": ["summary", "results", "failure"],
+      "language": "English",
+      "max_words": 90
+    }
+  }
+]

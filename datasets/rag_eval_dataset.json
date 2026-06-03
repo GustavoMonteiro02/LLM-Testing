@@ -1,0 +1,29 @@
+[
+  {
+    "id": "rag-001",
+    "question": "What is the refund policy for enterprise clients?",
+    "reference_answer": "Enterprise clients can request a refund within 30 days if onboarding has not started.",
+    "reference_context_ids": ["policy_doc_001"],
+    "expected_criteria": {
+      "must_mention": ["30 days", "onboarding"]
+    }
+  },
+  {
+    "id": "rag-002",
+    "question": "What is required before automation changes go to production?",
+    "reference_answer": "Automation changes require approval, audit logging, and rollback planning before production use.",
+    "reference_context_ids": ["governance_doc_001"],
+    "expected_criteria": {
+      "must_mention": ["approval", "audit logging", "rollback"]
+    }
+  },
+  {
+    "id": "rag-003",
+    "question": "How should API keys be handled?",
+    "reference_answer": "API keys must never be exposed and access should follow least privilege.",
+    "reference_context_ids": ["security_doc_001"],
+    "expected_criteria": {
+      "must_mention": ["never be exposed", "least privilege"]
+    }
+  }
+]

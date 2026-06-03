@@ -1,0 +1,83 @@
+from fastapi.testclient import TestClient
+
+from app.api.main import app
+from app.config import get_settings
+
+
+def test_preflight_blocks_missing_provider_key(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    payload = {
+        "dataset_name": "llm_eval_dataset",
+        "evaluation_type": "llm_response",
+        "target_name": "basic_qa_agent",
+        "model_provider": "openai",
+        "model_name": "gpt-4.1-mini",
+        "prompt_version": "v1",
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/setup/preflight", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ready"] is False
+    assert any(check["name"] == "Provider" and check["status"] == "blocked" for check in data["checks"])
+
+
+def test_preflight_allows_mock_retriever_for_rag_without_pinecone(monkeypatch) -> None:
+    monkeypatch.delenv("PINECONE_API_KEY", raising=False)
+    monkeypatch.delenv("PINECONE_INDEX_NAME", raising=False)
+    get_settings.cache_clear()
+    payload = {
+        "dataset_name": "rag_eval_dataset",
+        "evaluation_type": "rag",
+        "target_name": "rag_agent",
+        "model_provider": "openai",
+        "model_name": "gpt-4.1-mini",
+        "prompt_name": "rag_answer_prompt",
+        "prompt_version": "v1",
+        "provider_api_key": "test-key",
+        "use_mock_retriever": True,
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/setup/preflight", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ready"] is True
+    assert any(check["name"] == "Retrieval" and check["status"] == "warning" for check in data["checks"])
+
+
+def test_rag_ingest_chunks_embeds_and_upserts(monkeypatch) -> None:
+    upserted = {}
+
+    class FakePineconeClient:
+        def __init__(self, api_key=None, index_name=None, namespace=None):
+            self.index_name = index_name
+            self.namespace = namespace
+
+        def upsert(self, vectors):
+            upserted["vectors"] = vectors
+            return len(vectors)
+
+    monkeypatch.setattr("app.api.routes.setup.embed_texts", lambda texts, **_: [[0.1, 0.2] for _ in texts])
+    monkeypatch.setattr("app.api.routes.setup.PineconeClient", FakePineconeClient)
+    payload = {
+        "documents": [{"title": "Doc", "text": "alpha beta gamma", "source": "test-doc"}],
+        "provider_api_key": "test-openai",
+        "pinecone_api_key": "test-pinecone",
+        "pinecone_index_name": "test-index",
+        "chunk_size": 5,
+        "chunk_overlap": 1,
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/rag/ingest", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["documents"] == 1
+    assert data["chunks"] == len(upserted["vectors"])
+    assert upserted["vectors"][0]["metadata"]["source"] == "test-doc"
