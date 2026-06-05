@@ -10,10 +10,12 @@ from frontend.streamlit_app import (
     gate_summary,
     nav_coverage,
     nav_section_for_page,
+    preferred_run_index,
     build_onboarding_checklist,
     build_progress_state,
     extract_prompt_variables,
     prompt_diff,
+    report_extension,
     render_prompt_preview,
     run_option_label,
     select_index,
@@ -108,6 +110,14 @@ def test_run_option_label_is_readable_and_unique_enough() -> None:
     assert "12345678" in label
 
 
+def test_preferred_run_index_tracks_selected_run() -> None:
+    runs = [{"run_id": "run-a"}, {"run_id": "run-b"}]
+
+    assert preferred_run_index(runs, "run-b") == 1
+    assert preferred_run_index(runs, "missing") == 0
+    assert preferred_run_index([], "run-b") == 0
+
+
 def test_run_templates_match_supported_evaluation_labels() -> None:
     labels = set(EVALUATION_LABELS)
 
@@ -124,6 +134,11 @@ def test_select_index_falls_back_for_missing_preference() -> None:
     assert select_index(["a", "b"], "b") == 1
     assert select_index(["a", "b"], "missing") == 0
     assert select_index([], "missing") == 0
+
+
+def test_report_extension_uses_markdown_file_suffix() -> None:
+    assert report_extension("markdown") == "md"
+    assert report_extension("json") == "json"
 
 
 def test_prompt_variable_extraction_and_preview_are_safe() -> None:

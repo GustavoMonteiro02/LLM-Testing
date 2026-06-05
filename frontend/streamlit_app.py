@@ -332,6 +332,21 @@ def run_option_label(run: dict[str, Any]) -> str:
     return f"{created} | {run.get('evaluation_type')} | {run.get('dataset_name')} | score {score:.3f} | {short_id}"
 
 
+def preferred_run_index(runs: list[dict[str, Any]], selected_run_id: str | None) -> int:
+    run_ids = [run.get("run_id") for run in runs]
+    return select_index(run_ids, selected_run_id, default=0)
+
+
+def select_run(label: str, runs: list[dict[str, Any]], key: str) -> str:
+    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
+    labels = list(run_by_label)
+    preferred_index = preferred_run_index(runs, st.session_state.get("selected_run_id"))
+    selected = st.selectbox(label, labels, index=preferred_index, key=key)
+    run_id = run_by_label[selected]
+    st.session_state["selected_run_id"] = run_id
+    return run_id
+
+
 def request_error_message(exc: requests.RequestException) -> str:
     response = getattr(exc, "response", None)
     if response is None:
@@ -396,6 +411,10 @@ def build_basic_run_payload(
 def gate_summary(checks: list[dict[str, Any]]) -> dict[str, Any]:
     failed = [check for check in checks if not check.get("passed")]
     return {"passed": not failed, "failed_count": len(failed), "failed_gates": [check["gate"] for check in failed]}
+
+
+def report_extension(report_format: str) -> str:
+    return "md" if report_format == "markdown" else report_format
 
 
 def nav_section_for_page(page: str) -> str:
@@ -607,7 +626,8 @@ def render_home() -> None:
     col1, col2, col3 = st.columns(3)
     col1.metric("Recent runs", len(runs))
     col2.metric("Datasets", len(datasets))
-    col3.metric("Backend", API_BASE_URL)
+    col3.metric("Backend", "OK")
+    col3.caption(API_BASE_URL.replace("http://", "").replace("https://", ""))
     action_col1, action_col2, action_col3 = st.columns(3)
     if action_col1.button("Run an evaluation", type="primary", use_container_width=True):
         navigate_to("Run Evaluation")
@@ -658,6 +678,7 @@ def render_run_evaluation() -> None:
         return
 
     st.subheader("Setup Templates")
+    st.caption("Templates prefill the wizard. Sandbox options avoid external retrievers or tools only when explicitly selected.")
     template_cols = st.columns(3)
     for column, (template_key, template) in zip(template_cols, RUN_TEMPLATES.items()):
         if column.button(template["label"], key=f"template_{template_key}", use_container_width=True):
@@ -667,7 +688,7 @@ def render_run_evaluation() -> None:
         st.caption(f"Active template: {RUN_TEMPLATES[active_template]['label']}")
 
     step_dataset, step_provider, step_settings, step_ready = st.tabs(
-        ["1 Dataset", "2 Provider", "3 Evaluation settings", "4 Readiness and Run"]
+        ["1 Dataset", "2 Provider", "3 Settings", "4 Run"]
     )
 
     with step_dataset:
@@ -1155,6 +1176,7 @@ def render_prompt_experiments() -> None:
 
 
 def render_run_detail(run_id: str) -> None:
+    st.session_state["selected_run_id"] = run_id
     detail = api_get(f"/evaluations/{run_id}")
     st.subheader("Run Summary")
     col1, col2, col3, col4, col5 = st.columns(5)
@@ -1164,6 +1186,18 @@ def render_run_detail(run_id: str) -> None:
     col4.metric("Failed", detail["failed"])
     col5.metric("Cost", f"${detail['estimated_total_cost']:.8f}")
     st.caption(f"Run ID: {detail['run_id']} | Report: {detail['report_path']}")
+    st.caption("Run actions")
+    action_cols = st.columns(5)
+    if action_cols[0].button("Report", key=f"open_report_{run_id}", use_container_width=True):
+        navigate_to("Reports")
+    if action_cols[1].button("Failures", key=f"analyze_failures_{run_id}", use_container_width=True):
+        navigate_to("Failure Analysis")
+    if action_cols[2].button("Traces", key=f"view_traces_{run_id}", use_container_width=True):
+        navigate_to("Trace Explorer")
+    if action_cols[3].button("Gates", key=f"check_gates_{run_id}", use_container_width=True):
+        navigate_to("Regression Gates")
+    if action_cols[4].button("Compare", key=f"compare_run_{run_id}", use_container_width=True):
+        navigate_to("Run Comparison")
     with st.expander("Experiment config"):
         st.json(detail["experiment_config"], expanded=False)
 
@@ -1251,9 +1285,8 @@ def render_history() -> None:
             navigate_to("Run Evaluation")
         return
     st.dataframe(runs, use_container_width=True, hide_index=True)
-    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
-    selected = st.selectbox("Inspect run", list(run_by_label))
-    render_run_detail(run_by_label[selected])
+    run_id = select_run("Inspect run", runs, key="history_run")
+    render_run_detail(run_id)
 
 
 def render_comparison() -> None:
@@ -1267,10 +1300,13 @@ def render_comparison() -> None:
         return
     run_by_label = {run_option_label(run): run["run_id"] for run in runs}
     labels = list(run_by_label)
-    run_a_label = st.selectbox("Run A", labels, key="run_a")
-    run_b_label = st.selectbox("Run B", labels, index=1, key="run_b")
+    preferred_index = preferred_run_index(runs, st.session_state.get("selected_run_id"))
+    run_a_label = st.selectbox("Run A", labels, index=preferred_index, key="run_a")
+    run_b_default = 1 if preferred_index == 0 and len(labels) > 1 else 0
+    run_b_label = st.selectbox("Run B", labels, index=run_b_default, key="run_b")
     run_a = run_by_label[run_a_label]
     run_b = run_by_label[run_b_label]
+    st.session_state["selected_run_id"] = run_a
     comparison = api_get("/evaluations/compare", params={"run_id_a": run_a, "run_id_b": run_b})
     st.subheader("Metric Differences")
     st.json(comparison["diff"])
@@ -1288,8 +1324,7 @@ def render_failure_analysis() -> None:
         if st.button("Create first run", type="primary"):
             navigate_to("Run Evaluation")
         return
-    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
-    run_id = run_by_label[st.selectbox("Run", list(run_by_label))]
+    run_id = select_run("Run", runs, key="failure_run")
     analysis = api_get(f"/evaluations/{run_id}/failures")
     st.metric("Failure count", analysis["failure_count"])
     for category in analysis["categories"]:
@@ -1596,10 +1631,10 @@ def render_dataset_builder() -> None:
     evaluation_label = st.selectbox("Evaluation type", list(EVALUATION_LABELS), key="builder_eval_label")
     evaluation_type = EVALUATION_LABELS[evaluation_label]
     default_case = default_case_for_type(evaluation_type)
-    col1, col2, col3 = st.columns(3)
-    dataset_name = col1.text_input("Dataset name", f"custom_{evaluation_type}_dataset")
-    version = col2.text_input("Version", "v1")
-    description = col3.text_input("Description", f"Custom {evaluation_type} dataset")
+    name_col, version_col = st.columns([3, 1])
+    dataset_name = name_col.text_input("Dataset name", f"custom_{evaluation_type}_dataset")
+    version = version_col.text_input("Version", "v1")
+    description = st.text_input("Description", f"Custom {evaluation_type} dataset")
     st.caption("Edit the JSON array below. Each object is one evaluation case.")
     cases_text = st.text_area("Cases JSON", json.dumps([default_case], indent=2), height=320)
     try:
@@ -1632,8 +1667,17 @@ def render_rag_documents() -> None:
     docs = api_get("/rag/documents")["documents"]
     st.subheader("Document Library")
     if docs:
+        document_rows = [
+            {
+                "title": doc["title"],
+                "characters": doc["characters"],
+                "chunks": doc["chunks"],
+                "source": os.path.basename(doc["source"]),
+            }
+            for doc in docs
+        ]
         st.dataframe(
-            [{key: value for key, value in doc.items() if key != "text"} for doc in docs],
+            document_rows,
             use_container_width=True,
             hide_index=True,
         )
@@ -1764,8 +1808,7 @@ def render_regression_gates() -> None:
     if not runs:
         st.info("Run an evaluation before checking gates.")
         return
-    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
-    run_id = run_by_label[st.selectbox("Run", list(run_by_label), key="gate_run")]
+    run_id = select_run("Run", runs, key="gate_run")
     col1, col2, col3, col4 = st.columns(4)
     min_score = col1.slider("Min average score", 0.0, 1.0, 0.8, 0.05)
     max_failed = col2.number_input("Max failed cases", min_value=0, value=0)
@@ -1794,8 +1837,7 @@ def render_trace_explorer() -> None:
     if not runs:
         st.info("Run an evaluation before inspecting traces.")
         return
-    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
-    run_id = run_by_label[st.selectbox("Run", list(run_by_label), key="trace_run")]
+    run_id = select_run("Run", runs, key="trace_run")
     trace = api_get(f"/evaluations/{run_id}/traces")
     col1, col2 = st.columns(2)
     col1.metric("Tracing", "Configured" if trace["enabled"] else "Not configured")
@@ -1828,16 +1870,19 @@ def render_reports() -> None:
         if st.button("Create a report by running an evaluation", type="primary"):
             navigate_to("Run Evaluation")
         return
-    run_by_label = {run_option_label(run): run["run_id"] for run in runs}
-    run_id = run_by_label[st.selectbox("Run", list(run_by_label))]
-    col1, col2, col3, col4 = st.columns(4)
+    run_id = select_run("Run", runs, key="report_run")
     formats = ["markdown", "json", "csv", "html"]
-    for col, report_format in zip([col1, col2, col3, col4], formats):
-        with col:
-            data = api_get(f"/reports/{run_id}", params={"format": report_format})
-            if report_format == "json":
-                data = json.dumps(data, indent=2)
-            st.download_button(f"Download {report_format.upper()}", data=data, file_name=f"run_{run_id}.{report_format}")
+    format_col, download_col = st.columns([2, 1])
+    report_format = format_col.selectbox("Download format", formats, format_func=lambda value: value.upper())
+    data = api_get(f"/reports/{run_id}", params={"format": report_format})
+    if report_format == "json":
+        data = json.dumps(data, indent=2)
+    download_col.download_button(
+        "Download report",
+        data=data,
+        file_name=f"run_{run_id}.{report_extension(report_format)}",
+        use_container_width=True,
+    )
     st.markdown(api_get(f"/reports/{run_id}"))
 
 
