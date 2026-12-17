@@ -34,7 +34,7 @@ def cost_breakdown(model_name: str, input_tokens: int, output_tokens: int) -> di
     }
 
 
-def deterministic_latency_ms(case_id: str) -> int:
+def fallback_latency_ms(case_id: str) -> int:
     return 800 + (sum(ord(char) for char in case_id) % 1201)
 
 
@@ -44,6 +44,6 @@ def tracking_for_case(case_id: str, input_text: str, output_text: str, model_nam
     breakdown = cost_breakdown(model_name, input_tokens, output_tokens)
     breakdown.pop("model_name", None)
     return {
-        "latency_ms": latency_ms or deterministic_latency_ms(case_id),
+        "latency_ms": latency_ms or fallback_latency_ms(case_id),
         **breakdown,
     }

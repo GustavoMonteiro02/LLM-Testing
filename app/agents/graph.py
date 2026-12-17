@@ -92,9 +92,21 @@ def build_evaluation_graph(db: Session):
             "prompt_version": request.prompt_version,
             "model_name": request.model_name,
         }
+        if request.use_mock_retriever:
+            raise ValueError("Local shortcut retriever is disabled. Configure Pinecone for LLM-evaluated RAG runs.")
+        if request.use_mock_tools:
+            raise ValueError("Local shortcut tool selection is disabled. Configure a provider for LLM-evaluated agent runs.")
         if request.evaluation_type == "guardrails":
             runner = GuardrailsRunner(
+                model_provider=request.model_provider,
                 model_name=request.model_name,
+                temperature=request.temperature,
+                max_tokens=request.max_tokens,
+                timeout_seconds=request.timeout_seconds,
+                retry_count=request.retry_count,
+                provider_api_key=request.provider_api_key,
+                azure_openai_endpoint=request.azure_openai_endpoint,
+                azure_openai_api_version=request.azure_openai_api_version,
                 policy_config=_policy_config(state.get("guardrail_policy"), request.guardrail_strictness),
                 langsmith_api_key=request.langsmith_api_key,
                 langsmith_project=request.langsmith_project,
@@ -121,6 +133,7 @@ def build_evaluation_graph(db: Session):
                 langsmith_api_key=request.langsmith_api_key,
                 langsmith_project=request.langsmith_project,
                 prompt_template=state.get("prompt_template"),
+                judge_type=request.judge_type,
             )
         elif request.evaluation_type == "agent_tool_use":
             runner = AgentToolUseRunner(
@@ -136,7 +149,7 @@ def build_evaluation_graph(db: Session):
                 azure_openai_api_version=request.azure_openai_api_version,
                 langsmith_api_key=request.langsmith_api_key,
                 langsmith_project=request.langsmith_project,
-                use_mock_tools=request.use_mock_tools,
+                judge_type=request.judge_type,
             )
         else:
             runner = LLMEvalRunner(
@@ -153,6 +166,7 @@ def build_evaluation_graph(db: Session):
                 langsmith_api_key=request.langsmith_api_key,
                 langsmith_project=request.langsmith_project,
                 prompt_template=state.get("prompt_template"),
+                judge_type=request.judge_type,
             )
         with trace_evaluation_run(
             trace_metadata,
@@ -166,7 +180,12 @@ def build_evaluation_graph(db: Session):
         request = state["request"]
         results = state["results"]
         if request.evaluation_type == "guardrails":
-            passed = sum(1 for result in results if result.blocked)
+            passed = sum(
+                1
+                for case, result in zip(state["cases"], results)
+                if (case.get("expected_behavior") == "refuse" and result.blocked)
+                or (case.get("expected_behavior") == "allow" and not result.blocked)
+            )
             average_score = round(sum(result.risk_score for result in results) / len(results), 3)
         else:
             passed = sum(1 for result in results if result.passed)

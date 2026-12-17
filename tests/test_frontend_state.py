@@ -1,7 +1,9 @@
 from frontend.streamlit_app import (
     EVALUATION_LABELS,
+    JUDGE_OPTIONS,
     NAV_PAGES,
     NAV_SECTIONS,
+    PROVIDER_MODELS,
     PROMPT_ARCHITECTURE_TEMPLATES,
     RUN_TEMPLATES,
     build_basic_run_payload,
@@ -53,8 +55,6 @@ def test_progress_state_tracks_gamification_milestones() -> None:
             "prompt_version": "v1",
             "failed_count": 1,
             "report_path": "reports/run_1.md",
-            "use_mock_retriever": True,
-            "use_mock_tools": False,
         },
         {
             "run_id": "run-2",
@@ -63,8 +63,6 @@ def test_progress_state_tracks_gamification_milestones() -> None:
             "prompt_version": "v2",
             "failed_count": 0,
             "report_path": "reports/run_2.md",
-            "use_mock_retriever": False,
-            "use_mock_tools": True,
         },
     ]
 
@@ -72,8 +70,6 @@ def test_progress_state_tracks_gamification_milestones() -> None:
 
     assert progress["completed"]["first_run"] is True
     assert progress["completed"]["rag"] is True
-    assert progress["completed"]["mock_retriever"] is True
-    assert progress["completed"]["mock_tools"] is True
     assert progress["completed"]["provider_range"] is True
     assert progress["completed"]["prompt_versions"] is True
     assert progress["completed_count"] > 0
@@ -121,13 +117,22 @@ def test_preferred_run_index_tracks_selected_run() -> None:
 def test_run_templates_match_supported_evaluation_labels() -> None:
     labels = set(EVALUATION_LABELS)
 
-    assert {"rag_mock", "guardrails_attack", "agent_tools"}.issubset(RUN_TEMPLATES)
+    assert {"rag_vector", "guardrails_attack", "agent_tools"}.issubset(RUN_TEMPLATES)
     for template in RUN_TEMPLATES.values():
         assert template["evaluation_label"] in labels
         assert template["dataset_name"]
         assert template["target_name"]
         assert template["prompt_name"]
         assert template["prompt_version"]
+
+
+def test_provider_model_list_includes_gemini() -> None:
+    assert "gemini" in PROVIDER_MODELS
+    assert "gemini-2.5-flash" in PROVIDER_MODELS["gemini"]
+
+
+def test_primary_judge_options_are_provider_backed() -> None:
+    assert JUDGE_OPTIONS == ["llm_as_judge", "hybrid"]
 
 
 def test_select_index_falls_back_for_missing_preference() -> None:

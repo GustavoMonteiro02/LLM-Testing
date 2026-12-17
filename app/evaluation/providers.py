@@ -11,7 +11,7 @@ from app.config import get_settings
 class GenerationConfig:
     model_provider: str = "openai"
     model_name: str = "gpt-4.1-mini"
-    temperature: float = 0.0
+    temperature: float = 0.7
     max_tokens: int = 500
     timeout_seconds: int = 30
     retry_count: int = 0
@@ -131,6 +131,35 @@ class AzureOpenAITargetSystem(BaseTargetSystem):
         return getattr(response, "output_text", "") or str(response)
 
 
+class GeminiTargetSystem(BaseTargetSystem):
+    def __init__(self, config: GenerationConfig) -> None:
+        settings = get_settings()
+        api_key = config.provider_api_key or settings.gemini_api_key
+        if not api_key:
+            raise ProviderConfigurationError("Gemini API key is required. Enter it in the UI or set GEMINI_API_KEY.")
+        try:
+            from google import genai
+        except ImportError as exc:
+            raise ProviderConfigurationError("Install the google-genai package to use model_provider=gemini.") from exc
+        self.config = config
+        self.client = genai.Client(api_key=api_key)
+
+    def generate(self, prompt: str, system_prompt: str | None = None) -> str:
+        def call_api():
+            input_text = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+            return self.client.models.generate_content(
+                model=self.config.model_name,
+                contents=input_text,
+                config={
+                    "temperature": self.config.temperature,
+                    "max_output_tokens": self.config.max_tokens,
+                },
+            )
+
+        response = self._with_retries(call_api)
+        return getattr(response, "text", "") or str(response)
+
+
 def build_target_system(config: GenerationConfig) -> BaseTargetSystem:
     if config.model_provider == "openai":
         return OpenAITargetSystem(config)
@@ -138,4 +167,6 @@ def build_target_system(config: GenerationConfig) -> BaseTargetSystem:
         return AnthropicTargetSystem(config)
     if config.model_provider == "azure_openai":
         return AzureOpenAITargetSystem(config)
+    if config.model_provider == "gemini":
+        return GeminiTargetSystem(config)
     raise ProviderConfigurationError(f"Unsupported model provider: {config.model_provider}")

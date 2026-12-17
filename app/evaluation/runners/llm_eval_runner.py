@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from time import perf_counter
 
-from app.evaluation.judges.rule_based_judge import RuleBasedJudge
+from app.evaluation.judges.llm_judge import LLMJudge
 from app.evaluation.pricing import tracking_for_case
 from app.evaluation.prompts import render_prompt
 from app.evaluation.providers import BaseTargetSystem, GenerationConfig, build_target_system
@@ -14,10 +14,10 @@ class LLMEvalRunner:
     def __init__(
         self,
         target: BaseTargetSystem | None = None,
-        judge: RuleBasedJudge | None = None,
+        judge: LLMJudge | None = None,
         model_provider: str = "openai",
         model_name: str = "gpt-4.1-mini",
-        temperature: float = 0.0,
+        temperature: float = 0.7,
         max_tokens: int = 500,
         pass_threshold: float = 0.8,
         timeout_seconds: int = 30,
@@ -28,6 +28,7 @@ class LLMEvalRunner:
         langsmith_api_key: str | None = None,
         langsmith_project: str | None = None,
         prompt_template=None,
+        judge_type: str = "llm_as_judge",
     ) -> None:
         self.target = target or build_target_system(
             GenerationConfig(
@@ -42,7 +43,12 @@ class LLMEvalRunner:
                 azure_openai_api_version=azure_openai_api_version,
             )
         )
-        self.judge = judge or RuleBasedJudge(pass_threshold=pass_threshold)
+        self.judge = judge or _build_judge(
+            judge_type=judge_type,
+            target=self.target,
+            model_name=model_name,
+            pass_threshold=pass_threshold,
+        )
         self.model_name = model_name
         self.prompt_template = prompt_template
         self.langsmith_api_key = langsmith_api_key
@@ -66,3 +72,9 @@ class LLMEvalRunner:
                 setattr(result, key, value)
             results.append(result)
         return results
+
+
+def _build_judge(judge_type: str, target: BaseTargetSystem, model_name: str, pass_threshold: float):
+    if judge_type in {"llm_as_judge", "hybrid"}:
+        return LLMJudge(target=target, model_name=model_name, pass_threshold=pass_threshold)
+    raise ValueError(f"Unsupported judge_type for LLM evaluation: {judge_type}")

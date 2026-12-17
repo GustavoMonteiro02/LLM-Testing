@@ -12,7 +12,7 @@ Modern AI systems need repeatable evaluation before they are trusted in producti
 
 ## Architecture
 
-FastAPI receives evaluation requests, LangGraph orchestrates the run, configured LLM providers generate answers and tool decisions, Pinecone-backed retrieval supplies RAG context, rule-based evaluators score cases, SQLAlchemy persists results, LangSmith can trace runs/cases, reports are exported, and Streamlit provides an inspection UI.
+FastAPI receives evaluation requests, LangGraph orchestrates the run, configured LLM providers generate answers, classify guardrail cases, select tools, and judge case quality, Pinecone-backed retrieval supplies RAG context, SQLAlchemy persists results, LangSmith can trace runs/cases, reports are exported, and Streamlit provides an inspection UI.
 
 ## Tech Stack
 
@@ -41,11 +41,11 @@ Python, FastAPI, Streamlit, PostgreSQL, SQLAlchemy, Pydantic, LangGraph, LangCha
 
 Supported values: `llm_response`, `guardrails`, `rag`, `agent_tool_use`.
 
-Evaluation runs use configured LLM providers. OpenAI, Anthropic, Azure OpenAI, Pinecone, and LangSmith keys can be entered in the Streamlit UI for a run or supplied through environment variables. Runtime keys are not stored in run metadata, reports, or the database. RAG retrievers and agent tool selection can be switched to explicit sandbox mode with UI checkboxes.
+Evaluation runs use configured LLM providers. OpenAI, Anthropic, Azure OpenAI, Gemini, Pinecone, and LangSmith keys can be entered in the Streamlit UI for a run or supplied through environment variables. Runtime keys are not stored in run metadata, reports, or the database. Guardrails, RAG scoring, and agent tool-use scoring are LLM-backed at runtime.
 
 ## Experiment Configuration
 
-Runs can store `model_provider`, `model_name`, `temperature`, `max_tokens`, `prompt_name`, `prompt_version`, `judge_type`, `pass_threshold`, `guardrail_strictness`, `retry_count`, `timeout_seconds`, `evaluation_profile`, sandbox flags, and RAG settings such as `top_k` and `retrieval_mode`. Evaluation profiles are also applied server-side when request fields are left at their defaults.
+Runs can store `model_provider`, `model_name`, `temperature`, `max_tokens`, `prompt_name`, `prompt_version`, `judge_type`, `pass_threshold`, `guardrail_strictness`, `retry_count`, `timeout_seconds`, `evaluation_profile`, and RAG settings such as `top_k` and `retrieval_mode`. Evaluation profiles are also applied server-side when request fields are left at their defaults.
 
 ## Prompt Versioning
 
@@ -53,11 +53,11 @@ Default prompts are seeded for `basic_qa_prompt`, `guardrails_prompt`, `rag_answ
 
 ## Guardrails Policies
 
-Default, strict, and developer-testing policies are seeded. Policies are stored in the database, can be edited through the Streamlit UI, and affect guardrails blocking behavior during evaluation runs.
+Default, strict, and developer-testing policies are seeded. Policies are stored in the database, can be edited through the Streamlit UI, and are supplied as context to the LLM guardrail classifier during evaluation runs.
 
 ## RAG Evaluation
 
-RAG supports `retrieval_mode=vector` and `retrieval_mode=hybrid` through the Pinecone-backed retrieval path. Retrieval embeds the query with OpenAI embeddings, queries Pinecone, and maps returned metadata into retrieved contexts. For local testing before ingesting documents, enable **Use mock retriever** in the UI. That uses a small in-code context set aligned to `rag_eval_dataset` while still exercising the RAG UI, scoring, reports, retrieved-context display, and the configured LLM answer path. Metrics include `faithfulness`, `answer_relevance`, `context_precision`, and `context_recall`.
+RAG supports `retrieval_mode=vector` and `retrieval_mode=hybrid` through the Pinecone-backed retrieval path. Retrieval embeds the query with OpenAI embeddings, queries Pinecone, and maps returned metadata into retrieved contexts. The LLM judge scores each RAG answer using the question, reference answer, retrieved contexts, and observed retrieval evidence.
 
 The Streamlit Run Evaluation page includes a RAG ingestion panel. Upload or paste Markdown/text documents, enter OpenAI and Pinecone settings, and ingest chunks into Pinecone before running vector RAG. The backend endpoint is `POST /rag/ingest`.
 
@@ -65,7 +65,7 @@ The **RAG Documents** page stores local documents under `REPORTS_DIR`, previews 
 
 ## Agent Tool-Use Evaluation
 
-The LLM selects a tool call as structured JSON. Local tool implementations then execute invoice, customer, and support-ticket scenarios so the evaluator can compare selected tool, arguments, success, and final answer consistency. For local testing without a provider call, enable **Use mock tools** in the UI to use deterministic tool selection.
+The LLM selects a tool call as structured JSON. Local tool implementations then execute invoice, customer, and support-ticket scenarios, and the LLM judge scores selected tool, arguments, success, and final answer consistency.
 
 ## Run Comparison
 
@@ -125,12 +125,12 @@ Use the **Jump to** selector for direct navigation, or the quick-action buttons 
 3. Select an evaluation type: LLM response, Guardrails, RAG, or Agent tool-use.
 4. Select a matching dataset.
 5. Choose an evaluation profile or override the experiment settings manually.
-6. Choose an LLM provider: `openai`, `anthropic`, or `azure_openai`.
+6. Choose an LLM provider: `openai`, `anthropic`, `azure_openai`, or `gemini`.
 7. Enter the provider API key in the UI, or rely on backend environment variables.
-8. For RAG, choose `vector` or `hybrid` and enter Pinecone index settings, or enable **Use mock retriever** before you have ingested documents.
-9. For Agent tool-use, enable **Use mock tools** if you want to validate the app flow without asking the LLM to choose tools.
+8. For RAG, choose `vector` or `hybrid` and enter Pinecone index settings.
+9. For Agent tool-use, the selected provider chooses the tool call.
 10. Use **Ingest documents into Pinecone** if you need to prepare RAG context.
-11. Use **Check setup** to verify provider, retrieval, tracing, and sandbox readiness.
+11. Use **Check setup** to verify provider, retrieval, tracing, and LLM runtime readiness.
 12. Optionally enter a LangSmith API key/project to trace the run and cases.
 13. Run the evaluation.
 14. Inspect score, cost, latency, failures, retrieved contexts, and reports.
@@ -156,7 +156,7 @@ Use the **Jump to** selector for direct navigation, or the quick-action buttons 
 1. Open **Prompt Experiments**.
 2. Pick one evaluation type and dataset.
 3. Select Prompt A and Prompt B.
-4. Choose provider/model and sandbox toggles if needed.
+4. Choose provider/model settings.
 5. Run the experiment and inspect comparison deltas.
 
 ### Build a Dataset
@@ -174,8 +174,8 @@ Generated datasets are stored in `REPORTS_DIR/generated_datasets`.
 1. Open **RAG Documents**.
 2. Save or upload Markdown/text documents.
 3. Use **Retrieval preview** to test whether local chunks match your query.
-4. Use **Ingest to Pinecone** when ready for real vector retrieval.
-5. Run RAG evaluation with mock retriever disabled.
+4. Use **Ingest to Pinecone** when ready for vector retrieval.
+5. Run RAG evaluation with Pinecone configured.
 
 ### Release Gates
 
@@ -273,6 +273,9 @@ Supported target providers:
 - `openai`: uses the OpenAI Responses API.
 - `anthropic`: uses Anthropic Messages.
 - `azure_openai`: uses Azure OpenAI with the Responses API client.
+- `gemini`: uses the Google Gen AI SDK.
+
+Set `GEMINI_API_KEY` for backend Gemini runs, or enter a Gemini key in the Streamlit provider key field for a single request.
 
 Provider calls honor `retry_count` with small exponential backoff for transient failures.
 
@@ -281,10 +284,12 @@ Supported retrieval modes:
 - `vector`: real Pinecone vector query using OpenAI embeddings.
 - `hybrid`: currently routed through the Pinecone-backed retrieval path as a foundation for future hybrid search.
 
-Sandbox toggles:
+LLM-backed runtime policy:
 
-- `use_mock_retriever`: local RAG contexts for testing before Pinecone ingestion.
-- `use_mock_tools`: deterministic tool selection for testing agent tool-use screens and reports.
+- Guardrails are classified by the selected provider, using the configured policy as prompt context.
+- RAG answers are scored by the LLM judge; retrieval evidence is included as case metadata.
+- Agent tool routing is selected by the provider, then scored by the LLM judge.
+- Legacy `use_mock_retriever` and `use_mock_tools` fields are rejected when true; they remain only for older stored run/request compatibility.
 
 ## Reports and Exports
 
@@ -341,5 +346,5 @@ After running an evaluation, open the Reports page or call `/reports/{run_id}?fo
 - Pinecone ingestion automation for larger corpora and richer retrieval diagnostics
 - Alembic migrations
 - PDF exports
-- More robust LLM-as-judge and hybrid judge support
+- More robust judge calibration and multi-model judge comparison
 - Richer policy editing and regression dashboards

@@ -8,10 +8,10 @@ LLM Evaluation & Guardrails Lab is a portfolio project for production-oriented A
 
 - `app/api/routes`: FastAPI endpoints.
 - `app/agents/graph.py`: LangGraph orchestration for evaluation runs.
-- `app/evaluation`: runners, metrics, pricing, failure analysis, schemas.
-- `app/guardrails`: policy and detection logic.
-- `app/rag`: mock retrieval, local RAG document helpers and Pinecone-backed vector retrieval.
-- `app/tools`: deterministic local tools for agent evaluation.
+- `app/evaluation`: LLM-backed runners, judge prompts, pricing, failure analysis, schemas.
+- `app/guardrails`: policy configuration for LLM-based safety classification.
+- `app/rag`: local RAG document helpers and Pinecone-backed vector retrieval.
+- `app/tools`: local tool implementations executed after provider-selected agent routing.
 - `app/database`: SQLAlchemy models, repositories, seed data, sessions.
 - `app/reports`: Markdown and structured report generation.
 - `frontend/streamlit_app.py`: Streamlit UI.
@@ -27,7 +27,7 @@ Use runners under `app/evaluation/runners` for new evaluation types. Keep route 
 - Use type hints.
 - Use Pydantic schemas for request/response contracts.
 - Use SQLAlchemy for persistence.
-- Prefer deterministic mock behavior for tests.
+- Use fake provider objects in tests when external API calls are not appropriate.
 - Keep implementations simple, modular, and easy to explain.
 
 ## Testing Commands
@@ -45,6 +45,7 @@ Important optional variables:
 - `DATABASE_URL`
 - `OPENAI_API_KEY`
 - `ANTHROPIC_API_KEY`
+- `GEMINI_API_KEY`
 - `AZURE_OPENAI_ENDPOINT`
 - `AZURE_OPENAI_API_VERSION`
 - `LANGCHAIN_TRACING_V2`
@@ -56,18 +57,13 @@ Important optional variables:
 - `EMBEDDING_MODEL`
 - `API_BASE_URL`
 
-The app must work without external API keys when explicit sandbox toggles are enabled:
-
-- `use_mock_retriever=True` for RAG retrieval previews/runs before Pinecone ingestion.
-- `use_mock_tools=True` for deterministic agent tool-use flows.
-
-Non-sandbox providers and retrievers should fail with clear configuration errors, not silently fall back.
+Runtime evaluation and classification must use provider-backed LLM judgment. Legacy request fields for old local shortcut modes may exist for response compatibility, but enabling them must fail with clear configuration errors.
 
 ## Rules for Adding New Evaluation Types
 
 - Add the type to `EvaluationType`.
 - Add a runner under `app/evaluation/runners`.
-- Keep mock mode deterministic.
+- Route scoring/classification through provider-backed LLMs.
 - Add dataset validation rules.
 - Add report/UI handling for case-level metadata.
 - Add tests.
@@ -80,7 +76,7 @@ Non-sandbox providers and retrievers should fail with clear configuration errors
 
 ## Rules for Adding New Guardrails
 
-- Add detection logic in `app/guardrails`.
+- Add policy configuration and LLM classifier prompt coverage.
 - Add policy controls if users need to configure behavior.
 - Include a clear failure category and suggested improvement.
 - Add tests for risky and benign cases.
@@ -89,8 +85,8 @@ Non-sandbox providers and retrievers should fail with clear configuration errors
 
 - Do not break existing endpoints.
 - Support legacy list-style datasets.
-- Keep mock mode as the default.
-- Avoid requiring external provider keys for tests.
+- Keep runtime defaults provider-backed and LLM-judged.
+- Avoid requiring external provider keys in tests by injecting fake providers.
 - Preserve runtime use of prompt templates and guardrail policies when changing runners.
 - Preserve server-side evaluation profile defaults and provider retry behavior.
 - Keep tracing optional; tests must not require LangSmith credentials.

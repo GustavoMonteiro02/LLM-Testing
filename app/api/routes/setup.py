@@ -30,7 +30,7 @@ def preflight(request: EvaluationRunRequest) -> PreflightResponse:
         _provider_check(request),
         _retrieval_check(request),
         _langsmith_check(request),
-        _sandbox_check(request),
+        _runtime_policy_check(request),
     ]
     next_steps = [check.detail for check in checks if check.status == "blocked"]
     return PreflightResponse(
@@ -168,19 +168,6 @@ def _safe_file_stem(name: str) -> str:
 
 
 def _provider_check(request: EvaluationRunRequest) -> PreflightCheck:
-    if request.evaluation_type == "guardrails":
-        return PreflightCheck(
-            name="Provider",
-            status="ready",
-            detail="Guardrails evaluation uses local policy checks; no provider key is required.",
-        )
-    if request.evaluation_type == "agent_tool_use" and request.use_mock_tools:
-        return PreflightCheck(
-            name="Provider",
-            status="warning",
-            detail="Mock tool answers are enabled; provider calls are skipped for this run.",
-        )
-
     settings = get_settings()
     has_key = bool(request.provider_api_key)
     if request.model_provider == "openai":
@@ -189,6 +176,9 @@ def _provider_check(request: EvaluationRunRequest) -> PreflightCheck:
     elif request.model_provider == "anthropic":
         has_key = has_key or bool(settings.anthropic_api_key)
         detail = "Anthropic key found." if has_key else "Enter an Anthropic API key in the UI or set ANTHROPIC_API_KEY."
+    elif request.model_provider == "gemini":
+        has_key = has_key or bool(settings.gemini_api_key)
+        detail = "Gemini key found." if has_key else "Enter a Gemini API key in the UI or set GEMINI_API_KEY."
     else:
         has_key = has_key or bool(settings.openai_api_key)
         has_endpoint = bool(request.azure_openai_endpoint or settings.azure_openai_endpoint)
@@ -206,9 +196,9 @@ def _retrieval_check(request: EvaluationRunRequest) -> PreflightCheck:
     if request.evaluation_type != "rag":
         return PreflightCheck(name="Retrieval", status="ready", detail="Not needed for this evaluation type.")
     if request.use_mock_retriever:
-        return PreflightCheck(name="Retrieval", status="warning", detail="Mock retriever enabled; Pinecone is not required for this run.")
+        return PreflightCheck(name="Retrieval", status="blocked", detail="Local shortcut retriever is disabled. Configure Pinecone for RAG runs.")
     has_pinecone = bool((request.pinecone_api_key or settings.pinecone_api_key) and (request.pinecone_index_name or settings.pinecone_index_name))
-    detail = "Pinecone key and index found." if has_pinecone else "Enter Pinecone key and index, or enable mock retriever."
+    detail = "Pinecone key and index found." if has_pinecone else "Enter Pinecone key and index for RAG evaluation."
     return PreflightCheck(name="Retrieval", status="ready" if has_pinecone else "blocked", detail=detail)
 
 
@@ -219,7 +209,7 @@ def _langsmith_check(request: EvaluationRunRequest) -> PreflightCheck:
     return PreflightCheck(name="Tracing", status="warning", detail="LangSmith is optional; add a key to trace runs and cases.")
 
 
-def _sandbox_check(request: EvaluationRunRequest) -> PreflightCheck:
+def _runtime_policy_check(request: EvaluationRunRequest) -> PreflightCheck:
     if request.use_mock_retriever or request.use_mock_tools:
-        return PreflightCheck(name="Sandbox", status="warning", detail="One or more mock sandbox options are enabled.")
-    return PreflightCheck(name="Sandbox", status="ready", detail="No mock sandbox options enabled.")
+        return PreflightCheck(name="LLM runtime policy", status="blocked", detail="Local shortcut evaluation paths are disabled; LLMs must classify and evaluate runtime cases.")
+    return PreflightCheck(name="LLM runtime policy", status="ready", detail="Runtime evaluation and classification are provider-backed.")

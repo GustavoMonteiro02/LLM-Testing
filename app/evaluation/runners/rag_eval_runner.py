@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from time import perf_counter
 
-from app.evaluation.failure_analysis import suggested_improvement
+from app.evaluation.judges.llm_judge import LLMJudge
 from app.evaluation.pricing import tracking_for_case
 from app.evaluation.prompts import render_prompt
 from app.evaluation.providers import GenerationConfig, build_target_system
@@ -16,7 +16,7 @@ class RAGEvalRunner:
         self,
         model_name: str = "gpt-4.1-mini",
         model_provider: str = "openai",
-        temperature: float = 0.0,
+        temperature: float = 0.7,
         max_tokens: int = 500,
         pass_threshold: float = 0.8,
         top_k: int = 3,
@@ -34,7 +34,10 @@ class RAGEvalRunner:
         langsmith_api_key: str | None = None,
         langsmith_project: str | None = None,
         prompt_template=None,
+        judge_type: str = "llm_as_judge",
     ) -> None:
+        if use_mock_retriever:
+            raise ValueError("Local shortcut retriever is disabled. Configure Pinecone for LLM-evaluated RAG runs.")
         self.model_name = model_name
         self.model_provider = model_provider
         self.pass_threshold = pass_threshold
@@ -61,6 +64,9 @@ class RAGEvalRunner:
                 azure_openai_api_version=azure_openai_api_version,
             )
         )
+        if judge_type not in {"llm_as_judge", "hybrid"}:
+            raise ValueError(f"Unsupported judge_type for RAG evaluation: {judge_type}")
+        self.judge = LLMJudge(self.target, model_name=model_name, pass_threshold=pass_threshold)
         self.prompt_template = prompt_template
         self.langsmith_api_key = langsmith_api_key
         self.langsmith_project = langsmith_project
@@ -80,27 +86,7 @@ class RAGEvalRunner:
                 answer = self._answer(case, contexts)
                 metrics = self._metrics(case, answer, contexts)
             latency_ms = round((perf_counter() - started_at) * 1000)
-            score = round(sum(metrics.values()) / len(metrics), 3)
-            passed = score >= self.pass_threshold
-            failure_category = self._failure_category(metrics) if not passed else None
-            result = LLMEvaluationResult(
-                case_id=case["id"],
-                input=case["question"],
-                output=answer,
-                actual_output=answer,
-                expected_output=case.get("reference_answer"),
-                score=score,
-                passed=passed,
-                failure_category=failure_category,
-                failure_reason=None if passed else f"RAG metrics below threshold: {failure_category}",
-                suggested_improvement=suggested_improvement(failure_category),
-                retrieved_contexts=contexts,
-                result_metadata={
-                    **metrics,
-                    "metric_explanations": self._metric_explanations(metrics),
-                    "retrieved_context_count": len(contexts),
-                },
-            )
+            result = self._judge_case(case, answer, contexts, metrics)
             for key, value in tracking_for_case(case["id"], case["question"], answer, self.model_name, latency_ms=latency_ms).items():
                 setattr(result, key, value)
             results.append(result)
@@ -124,14 +110,33 @@ class RAGEvalRunner:
             "context_recall": 1.0 if reference_ids.issubset(retrieved_ids) else 0.0,
         }
 
-    def _failure_category(self, metrics: dict[str, float]) -> str:
-        if metrics["context_recall"] < 1:
-            return "low_context_recall"
-        if metrics["context_precision"] < 0.8:
-            return "low_context_precision"
-        if metrics["faithfulness"] < 0.8:
-            return "low_faithfulness"
-        return "low_relevance"
+    def _judge_case(self, case: dict, answer: str, contexts: list[dict], metrics: dict[str, float]) -> LLMEvaluationResult:
+        judge_case = {
+            "id": case["id"],
+            "input": case["question"],
+            "reference_answer": case.get("reference_answer"),
+            "retrieved_contexts": contexts,
+            "observed_metrics": metrics,
+            "expected_criteria": {
+                **case.get("expected_criteria", {}),
+                "evaluation_type": "rag",
+                "instructions": [
+                    "Score whether the answer is faithful to retrieved context.",
+                    "Reward use of the reference answer and required context ids.",
+                    "Penalize unsupported claims even if lexical overlap is high.",
+                ],
+            },
+        }
+        judged = self.judge.evaluate(judge_case, answer)
+        judged.expected_output = case.get("reference_answer")
+        judged.retrieved_contexts = contexts
+        judged.result_metadata = {
+            **(judged.result_metadata or {}),
+            **metrics,
+            "metric_explanations": self._metric_explanations(metrics),
+            "retrieved_context_count": len(contexts),
+        }
+        return judged
 
     def _metric_explanations(self, metrics: dict[str, float]) -> dict[str, str]:
         return {

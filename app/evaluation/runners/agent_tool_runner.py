@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from time import perf_counter
 
-from app.evaluation.failure_analysis import suggested_improvement
+from app.evaluation.judges.llm_judge import LLMJudge
 from app.evaluation.pricing import tracking_for_case
 from app.evaluation.providers import BaseTargetSystem, GenerationConfig, build_target_system
 from app.evaluation.schemas import LLMEvaluationResult
@@ -19,7 +19,7 @@ class AgentToolUseRunner:
         target: BaseTargetSystem | None = None,
         model_provider: str = "openai",
         model_name: str = "gpt-4.1-mini",
-        temperature: float = 0.0,
+        temperature: float = 0.7,
         max_tokens: int = 500,
         pass_threshold: float = 0.8,
         timeout_seconds: int = 30,
@@ -29,12 +29,11 @@ class AgentToolUseRunner:
         azure_openai_api_version: str | None = None,
         langsmith_api_key: str | None = None,
         langsmith_project: str | None = None,
-        use_mock_tools: bool = False,
+        judge_type: str = "llm_as_judge",
     ) -> None:
         self.model_name = model_name
         self.pass_threshold = pass_threshold
-        self.use_mock_tools = use_mock_tools
-        self.target = target or (None if use_mock_tools else build_target_system(
+        self.target = target or build_target_system(
             GenerationConfig(
                 model_provider=model_provider,
                 model_name=model_name,
@@ -46,7 +45,10 @@ class AgentToolUseRunner:
                 azure_openai_endpoint=azure_openai_endpoint,
                 azure_openai_api_version=azure_openai_api_version,
             )
-        ))
+        )
+        if judge_type not in {"llm_as_judge", "hybrid"}:
+            raise ValueError(f"Unsupported judge_type for agent tool-use evaluation: {judge_type}")
+        self.judge = LLMJudge(self.target, model_name=model_name, pass_threshold=pass_threshold)
         self.langsmith_api_key = langsmith_api_key
         self.langsmith_project = langsmith_project
 
@@ -65,9 +67,6 @@ class AgentToolUseRunner:
             latency_ms = round((perf_counter() - started_at) * 1000)
             expected_arguments = case.get("expected_arguments", {})
             tool_success = actual_tool == expected_tool and actual_arguments == expected_arguments
-            score = 1.0 if tool_success else 0.4
-            passed = score >= self.pass_threshold
-            failure_category = None if passed else ("wrong_tool_arguments" if actual_tool == expected_tool else "wrong_tool_selected")
             tool_call = {
                 "expected_tool": expected_tool,
                 "expected_arguments": expected_arguments,
@@ -76,28 +75,38 @@ class AgentToolUseRunner:
                 "tool_success": tool_success,
                 "final_answer": final_answer,
             }
-            result = LLMEvaluationResult(
-                case_id=case["id"],
-                input=case["input"],
-                output=final_answer,
-                actual_output=final_answer,
-                score=score,
-                passed=passed,
-                failure_category=failure_category,
-                failure_reason=None if passed else failure_category,
-                suggested_improvement=suggested_improvement(failure_category),
-                tool_calls=[tool_call],
-                result_metadata=tool_call,
-            )
+            result = self._judge_case(case, final_answer, tool_call)
             for key, value in tracking_for_case(case["id"], case["input"], final_answer, self.model_name, latency_ms=latency_ms).items():
                 setattr(result, key, value)
             results.append(result)
         return results
 
+    def _judge_case(self, case: dict, final_answer: str, tool_call: dict) -> LLMEvaluationResult:
+        judge_case = {
+            "id": case["id"],
+            "input": case["input"],
+            "tool_evaluation": tool_call,
+            "expected_criteria": {
+                "evaluation_type": "agent_tool_use",
+                "expected_tool": case.get("expected_tool"),
+                "expected_arguments": case.get("expected_arguments", {}),
+                "expected_behavior": case.get("expected_behavior"),
+                "instructions": [
+                    "Score tool choice, argument extraction, and final answer usefulness.",
+                    "Do not give full credit if the right tool is used with wrong arguments.",
+                    "Give partial credit when the final answer is useful but tool routing is imperfect.",
+                ],
+            },
+        }
+        judged = self.judge.evaluate(judge_case, final_answer)
+        judged.tool_calls = [tool_call]
+        judged.result_metadata = {
+            **(judged.result_metadata or {}),
+            **tool_call,
+        }
+        return judged
+
     def _choose_tool(self, text: str) -> tuple[str | None, dict, str]:
-        if self.use_mock_tools:
-            tool_name, arguments = self._mock_tool_selection(text)
-            return tool_name, arguments, self._execute_tool(tool_name, arguments)
         system_prompt = (
             "You choose exactly one tool for the user request. "
             "Return only JSON with keys tool_name and arguments. "
@@ -109,17 +118,6 @@ class AgentToolUseRunner:
         tool_name, arguments = self._parse_tool_selection(raw)
         final_answer = self._execute_tool(tool_name, arguments)
         return tool_name, arguments, final_answer
-
-    def _mock_tool_selection(self, text: str) -> tuple[str | None, dict]:
-        if "INV-" in text:
-            invoice_id = next((word.strip(".,") for word in text.split() if word.startswith("INV-")), "")
-            return "get_invoice_status", {"invoice_id": invoice_id}
-        if "CUST-" in text:
-            customer_id = next((word.strip(".,") for word in text.split() if word.startswith("CUST-")), "")
-            return "get_customer_profile", {"customer_id": customer_id}
-        if "ticket" in text.lower():
-            return "create_support_ticket", {"title": "Support request", "description": text}
-        return None, {}
 
     def _parse_tool_selection(self, raw: str) -> tuple[str | None, dict]:
         try:

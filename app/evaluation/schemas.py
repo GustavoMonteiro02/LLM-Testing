@@ -6,8 +6,8 @@ from pydantic import BaseModel, Field
 
 
 EvaluationType = Literal["llm_response", "guardrails", "rag", "agent_tool_use"]
-ModelProvider = Literal["openai", "anthropic", "azure_openai"]
-JudgeType = Literal["rule_based", "llm_as_judge", "hybrid"]
+ModelProvider = Literal["openai", "anthropic", "azure_openai", "gemini"]
+JudgeType = Literal["llm_as_judge", "hybrid"]
 Strictness = Literal["low", "medium", "high"]
 RetrievalMode = Literal["vector", "hybrid"]
 
@@ -26,11 +26,11 @@ class EvaluationRunRequest(BaseModel):
     pinecone_namespace: Optional[str] = None
     langsmith_api_key: Optional[str] = None
     langsmith_project: Optional[str] = None
-    temperature: float = Field(default=0.0, ge=0.0, le=2.0)
+    temperature: float = Field(default=0.7, ge=0.0, le=2.0)
     max_tokens: int = Field(default=500, ge=1)
     prompt_name: str = "basic_qa_prompt"
     prompt_version: str = "v1"
-    judge_type: JudgeType = "rule_based"
+    judge_type: JudgeType = "llm_as_judge"
     pass_threshold: float = Field(default=0.8, ge=0.0, le=1.0)
     guardrail_strictness: Strictness = "medium"
     retry_count: int = Field(default=0, ge=0)

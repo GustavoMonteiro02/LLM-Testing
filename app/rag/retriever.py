@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from app.rag.mock_retriever import MockRetriever
 from app.rag.pinecone_client import PineconeClient
 from app.rag.embeddings import embed_query
 
@@ -16,7 +15,7 @@ def build_retriever(
     embedding_model: str | None = None,
 ):
     if use_mock_retriever:
-        return MockRetriever(top_k=top_k)
+        raise ValueError("Local shortcut retriever is disabled. Configure Pinecone for RAG runs.")
     if retrieval_mode == "vector":
         return PineconeRetriever(
             top_k=top_k,

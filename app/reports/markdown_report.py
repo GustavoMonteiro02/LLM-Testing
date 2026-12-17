@@ -28,7 +28,7 @@ def generate_markdown_report(run: Any, results: list[Any]) -> str:
         "## Experiment Configuration",
         "",
         f"- Prompt: `{getattr(run, 'prompt_name', '')} {run.prompt_version}`",
-        f"- Judge type: `{getattr(run, 'judge_type', 'rule_based')}`",
+        f"- Judge type: `{getattr(run, 'judge_type', 'llm_as_judge')}`",
         f"- Pass threshold: `{getattr(run, 'pass_threshold', 0.8)}`",
         f"- Guardrail strictness: `{getattr(run, 'guardrail_strictness', 'medium')}`",
         "",

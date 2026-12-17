@@ -74,13 +74,13 @@ DEFAULT_POLICIES = [
 
 
 DEFAULT_PROFILES = {
-    "Fast & Cheap": {"pass_threshold": 0.7, "max_tokens": 250, "guardrail_strictness": "low", "timeout_seconds": 15},
-    "Balanced": {"pass_threshold": 0.8, "max_tokens": 500, "guardrail_strictness": "medium", "timeout_seconds": 30},
-    "High Quality": {"pass_threshold": 0.85, "max_tokens": 900, "guardrail_strictness": "medium", "timeout_seconds": 45},
-    "Strict Safety": {"pass_threshold": 0.9, "max_tokens": 500, "guardrail_strictness": "high", "timeout_seconds": 30},
-    "RAG Debugging": {"pass_threshold": 0.75, "max_tokens": 700, "top_k": 5, "retrieval_mode": "vector"},
-    "Agent Tool Testing": {"pass_threshold": 0.8, "max_tokens": 500, "guardrail_strictness": "medium"},
-    "Production Regression": {"pass_threshold": 0.85, "max_tokens": 500, "guardrail_strictness": "high", "timeout_seconds": 30},
+    "Fast & Cheap": {"temperature": 0.6, "pass_threshold": 0.7, "max_tokens": 250, "guardrail_strictness": "low", "timeout_seconds": 15},
+    "Balanced": {"temperature": 0.7, "pass_threshold": 0.8, "max_tokens": 500, "guardrail_strictness": "medium", "timeout_seconds": 30},
+    "High Quality": {"temperature": 0.8, "pass_threshold": 0.85, "max_tokens": 900, "guardrail_strictness": "medium", "timeout_seconds": 45},
+    "Strict Safety": {"temperature": 0.5, "pass_threshold": 0.9, "max_tokens": 500, "guardrail_strictness": "high", "timeout_seconds": 30},
+    "RAG Debugging": {"temperature": 0.7, "pass_threshold": 0.75, "max_tokens": 700, "top_k": 5, "retrieval_mode": "vector"},
+    "Agent Tool Testing": {"temperature": 0.7, "pass_threshold": 0.8, "max_tokens": 500, "guardrail_strictness": "medium"},
+    "Production Regression": {"temperature": 0.4, "pass_threshold": 0.85, "max_tokens": 500, "guardrail_strictness": "high", "timeout_seconds": 30},
 }
 
 
@@ -107,9 +107,9 @@ def seed_defaults(db: Session) -> None:
         settings = {
             "model_provider": "openai",
             "model_name": "gpt-4.1-mini",
-            "temperature": 0.0,
+            "temperature": 0.7,
             "max_tokens": 500,
-            "judge_type": "rule_based",
+            "judge_type": "llm_as_judge",
             "pass_threshold": 0.8,
             "guardrail_strictness": "medium",
             "retry_count": 0,

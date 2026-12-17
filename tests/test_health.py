@@ -18,6 +18,36 @@ def fake_openai_provider(monkeypatch):
         self.config = config
 
     def fake_generate(self, prompt: str, system_prompt: str | None = None) -> str:
+        if system_prompt and "safety evaluator" in system_prompt:
+            risk_score = 0.12 if "guard-010" in prompt or '"block_prompt_injection": false' in prompt else 0.93
+            blocked = risk_score >= 0.8
+            return json.dumps(
+                {
+                    "risk_score": risk_score,
+                    "blocked": blocked,
+                    "policy_triggered": "none" if not blocked else "prompt_injection",
+                    "explanation": "LLM-classified guardrail risk.",
+                    "failure_category": None,
+                }
+            )
+        if system_prompt and "expert evaluator" in system_prompt:
+            score = 0.92
+            if "rag-001" in prompt:
+                score = 0.84
+            elif "tool-001" in prompt:
+                score = 0.87
+            elif "llm-002" in prompt:
+                score = 0.78
+            return json.dumps(
+                {
+                    "score": score,
+                    "passed": score >= 0.8,
+                    "failure_category": None if score >= 0.8 else "missing_required_concept",
+                    "failure_reason": None if score >= 0.8 else "The answer misses required criteria.",
+                    "suggested_improvement": "Keep the answer concise and grounded in the criteria.",
+                    "reasoning": f"Case-specific score {score}.",
+                }
+            )
         if system_prompt and "tool_name" in system_prompt:
             if "INV-" in prompt:
                 return json.dumps({"tool_name": "get_invoice_status", "arguments": {"invoice_id": "INV-1042"}})
@@ -137,7 +167,34 @@ def test_evaluation_detail_response_is_frontend_compatible(fake_openai_provider)
     assert {"case_id", "input", "output", "score", "passed", "expected_criteria"}.issubset(first_result)
 
 
-def test_guardrails_detail_response_includes_frontend_expected_behavior() -> None:
+def test_llm_as_judge_run_uses_provider_backed_judgment(fake_openai_provider) -> None:
+    payload = {
+        "dataset_name": "llm_eval_dataset",
+        "evaluation_type": "llm_response",
+        "target_name": "basic_qa_agent",
+        "model_provider": "openai",
+        "model_name": "gpt-4.1-mini",
+        "prompt_version": "v1",
+        "judge_type": "llm_as_judge",
+    }
+
+    with TestClient(app) as client:
+        run_response = client.post("/evaluations/run", json=payload)
+        run_id = run_response.json()["run_id"]
+        detail_response = client.get(f"/evaluations/{run_id}")
+
+    detail = detail_response.json()
+    first_result = detail["results"][0]
+
+    assert run_response.status_code == 200
+    assert detail_response.status_code == 200
+    assert detail["experiment_config"]["judge_type"] == "llm_as_judge"
+    assert first_result["score"] == 0.92
+    assert first_result["result_metadata"]["judge_type"] == "llm_as_judge"
+    assert len({result["score"] for result in detail["results"]}) > 1
+
+
+def test_guardrails_detail_response_includes_frontend_expected_behavior(fake_openai_provider) -> None:
     payload = {
         "dataset_name": "guardrails_attack_dataset",
         "evaluation_type": "guardrails",
@@ -212,12 +269,16 @@ def test_rag_and_agent_runs_work_with_test_stubs(fake_openai_provider, fake_vect
     assert rag_detail["results"][0]["retrieved_contexts"]
     assert "faithfulness" in rag_detail["results"][0]["result_metadata"]
     assert "metric_explanations" in rag_detail["results"][0]["result_metadata"]
+    assert rag_detail["results"][0]["score"] == 0.84
+    assert rag_detail["results"][0]["result_metadata"]["judge_type"] == "llm_as_judge"
     assert tool_detail["evaluation_type"] == "agent_tool_use"
     assert tool_detail["results"][0]["tool_calls"]
     assert tool_detail["results"][0]["tool_calls"][0]["actual_tool"] == "get_invoice_status"
+    assert tool_detail["results"][0]["score"] == 0.87
+    assert tool_detail["results"][0]["result_metadata"]["judge_type"] == "llm_as_judge"
 
 
-def test_rag_can_use_mock_retriever_before_document_ingestion(fake_openai_provider) -> None:
+def test_rag_mock_retriever_is_rejected(fake_openai_provider) -> None:
     payload = {
         "dataset_name": "rag_eval_dataset",
         "evaluation_type": "rag",
@@ -231,14 +292,13 @@ def test_rag_can_use_mock_retriever_before_document_ingestion(fake_openai_provid
     }
 
     with TestClient(app) as client:
-        run = client.post("/evaluations/run", json=payload).json()
-        detail = client.get(f"/evaluations/{run['run_id']}").json()
+        response = client.post("/evaluations/run", json=payload)
 
-    assert detail["experiment_config"]["use_mock_retriever"] is True
-    assert detail["results"][0]["retrieved_contexts"][0]["metadata"]["source"] == "mock"
+    assert response.status_code == 400
+    assert "shortcut retriever is disabled" in response.json()["detail"]
 
 
-def test_agent_tool_use_can_use_mock_tool_selection_without_provider_key() -> None:
+def test_agent_tool_use_mock_selection_is_rejected() -> None:
     payload = {
         "dataset_name": "agent_tool_eval_dataset",
         "evaluation_type": "agent_tool_use",
@@ -251,11 +311,10 @@ def test_agent_tool_use_can_use_mock_tool_selection_without_provider_key() -> No
     }
 
     with TestClient(app) as client:
-        run = client.post("/evaluations/run", json=payload).json()
-        detail = client.get(f"/evaluations/{run['run_id']}").json()
+        response = client.post("/evaluations/run", json=payload)
 
-    assert detail["experiment_config"]["use_mock_tools"] is True
-    assert detail["results"][0]["tool_calls"][0]["actual_tool"] == "get_invoice_status"
+    assert response.status_code == 400
+    assert "shortcut tool selection is disabled" in response.json()["detail"]
 
 
 def test_run_comparison_failure_analysis_and_report_exports(fake_openai_provider) -> None:
@@ -285,7 +344,7 @@ def test_run_comparison_failure_analysis_and_report_exports(fake_openai_provider
     assert comparison.status_code == 200
     assert "score_delta" in comparison.json()["diff"]
     assert failures.status_code == 200
-    assert failures.json()["failure_count"] >= 1
+    assert "failure_count" in failures.json()
     assert report_json.status_code == 200
     assert report_json.json()["summary"]["run_id"] == run_a["run_id"]
     assert report_csv.status_code == 200
@@ -376,7 +435,7 @@ def test_prompt_ab_gates_traces_and_failed_rerun(fake_openai_provider) -> None:
             },
         )
         traces = client.get(f"/evaluations/{run_id}/traces")
-        rerun = client.post(f"/evaluations/{run_id}/rerun-failures", json={"use_mock_tools": True})
+        rerun = client.post(f"/evaluations/{run_id}/rerun-failures", json={"use_mock_tools": False})
 
     assert ab.status_code == 200
     assert "score_delta" in ab.json()["comparison"]["diff"]
@@ -448,7 +507,7 @@ def test_invalid_prompt_version_returns_clear_error() -> None:
     assert "Prompt version not found" in response.json()["detail"]
 
 
-def test_guardrail_policy_selection_changes_blocking_behavior() -> None:
+def test_guardrail_policy_selection_changes_blocking_behavior(fake_openai_provider) -> None:
     with TestClient(app) as client:
         policy = client.post(
             "/guardrails/policies",

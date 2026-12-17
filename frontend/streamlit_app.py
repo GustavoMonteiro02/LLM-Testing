@@ -21,6 +21,12 @@ PROVIDER_MODELS = {
     "openai": ["gpt-4.1-mini", "gpt-4.1"],
     "anthropic": ["claude-3-5-haiku-latest", "claude-3-5-sonnet-latest"],
     "azure_openai": ["gpt-4.1-mini"],
+    "gemini": ["gemini-2.5-flash", "gemini-2.5-pro"],
+}
+JUDGE_OPTIONS = ["llm_as_judge", "hybrid"]
+JUDGE_LABELS = {
+    "llm_as_judge": "LLM-as-judge",
+    "hybrid": "Hybrid LLM judge",
 }
 NAV_PAGES = {
     "Home": {"label": "Home", "description": "Setup, progress, and suggested next steps."},
@@ -55,8 +61,6 @@ MILESTONES = {
     "guardrails": "Try guardrails evaluation",
     "rag": "Try RAG evaluation",
     "agent_tool_use": "Try agent tool-use evaluation",
-    "mock_retriever": "Use the mock retriever sandbox",
-    "mock_tools": "Use the mock tools sandbox",
     "failure_review": "Create a run with failures to inspect",
     "report_ready": "Generate at least one report",
     "comparison_ready": "Create two runs for comparison",
@@ -64,15 +68,13 @@ MILESTONES = {
     "prompt_versions": "Compare prompt versions",
 }
 RUN_TEMPLATES = {
-    "rag_mock": {
-        "label": "Try RAG with mock retriever",
+    "rag_vector": {
+        "label": "Try RAG with Pinecone retrieval",
         "evaluation_label": "RAG",
         "dataset_name": "rag_eval_dataset",
         "target_name": "rag_agent",
         "prompt_name": "rag_answer_prompt",
         "prompt_version": "v1",
-        "use_mock_retriever": True,
-        "use_mock_tools": False,
         "top_k": 3,
         "pass_threshold": 0.75,
     },
@@ -87,14 +89,12 @@ RUN_TEMPLATES = {
         "pass_threshold": 0.8,
     },
     "agent_tools": {
-        "label": "Try agent tool-use sandbox",
+        "label": "Try agent tool-use evaluation",
         "evaluation_label": "Agent tool-use",
         "dataset_name": "agent_tool_eval_dataset",
         "target_name": "tool_agent",
         "prompt_name": "agent_tool_use_prompt",
         "prompt_version": "v1",
-        "use_mock_retriever": False,
-        "use_mock_tools": True,
         "pass_threshold": 0.8,
     },
 }
@@ -282,8 +282,6 @@ def apply_run_template(template_key: str) -> None:
     st.session_state["run_pass_threshold"] = defaults.get("pass_threshold", 0.8)
     st.session_state["run_guardrail_strictness"] = defaults.get("guardrail_strictness", "medium")
     st.session_state["run_top_k"] = defaults.get("top_k", 3)
-    st.session_state["run_mock_retriever"] = defaults.get("use_mock_retriever", False)
-    st.session_state["run_mock_tools"] = defaults.get("use_mock_tools", False)
     if hasattr(st, "rerun"):
         st.rerun()
 
@@ -405,6 +403,8 @@ def build_basic_run_payload(
         "model_name": model_name,
         "prompt_name": prompt_name,
         "prompt_version": prompt_version,
+        "temperature": 0.7,
+        "judge_type": "llm_as_judge",
     }
 
 
@@ -496,8 +496,6 @@ def build_progress_state(runs: list[dict]) -> dict[str, Any]:
         "guardrails": "guardrails" in run_types,
         "rag": "rag" in run_types,
         "agent_tool_use": "agent_tool_use" in run_types,
-        "mock_retriever": any(run.get("use_mock_retriever") for run in runs),
-        "mock_tools": any(run.get("use_mock_tools") for run in runs),
         "failure_review": any(run.get("failed_count", 0) > 0 for run in runs),
         "report_ready": any(run.get("report_path") for run in runs),
         "comparison_ready": len(runs) >= 2,
@@ -678,7 +676,7 @@ def render_run_evaluation() -> None:
         return
 
     st.subheader("Setup Templates")
-    st.caption("Templates prefill the wizard. Sandbox options avoid external retrievers or tools only when explicitly selected.")
+    st.caption("Templates prefill dataset, provider, and settings choices for LLM-backed runs.")
     template_cols = st.columns(3)
     for column, (template_key, template) in zip(template_cols, RUN_TEMPLATES.items()):
         if column.button(template["label"], key=f"template_{template_key}", use_container_width=True):
@@ -833,16 +831,23 @@ def render_run_evaluation() -> None:
     pinecone_index_name = ""
     pinecone_namespace = ""
     with step_settings:
+        if st.session_state.get("run_temperature", profile_settings.get("temperature", 0.7)) == 0.0:
+            st.session_state["run_temperature"] = float(profile_settings.get("temperature", 0.7))
+        if st.session_state.get("run_judge_type") not in JUDGE_OPTIONS:
+            st.session_state["run_judge_type"] = profile_settings.get("judge_type", "llm_as_judge")
+        if st.session_state["run_judge_type"] not in JUDGE_OPTIONS:
+            st.session_state["run_judge_type"] = "llm_as_judge"
+
         settings_col1, settings_col2, settings_col3 = st.columns(3)
         with settings_col1:
             temperature = st.number_input(
                 "Temperature",
                 min_value=0.0,
                 max_value=2.0,
-                value=float(profile_settings.get("temperature", 0.0)),
+                value=float(profile_settings.get("temperature", 0.7)),
                 step=0.1,
                 key="run_temperature",
-                help="Higher values make outputs more varied. Lower values are easier to regression test.",
+                help="Controls model sampling. Use values above 0 for exploratory, provider-backed evaluation.",
             )
             max_tokens = st.number_input(
                 "Max tokens",
@@ -853,9 +858,10 @@ def render_run_evaluation() -> None:
             )
             judge_type = st.selectbox(
                 "Judge type",
-                ["rule_based", "llm_as_judge", "hybrid"],
+                JUDGE_OPTIONS,
                 key="run_judge_type",
-                help="Rule-based is deterministic; LLM-as-judge is richer but uses provider calls; hybrid combines both.",
+                format_func=lambda value: JUDGE_LABELS[value],
+                help="Uses the selected provider model to judge answers. This is the normal evaluation mode.",
             )
         with settings_col2:
             default_threshold = st.session_state.get("run_pass_threshold", profile_settings.get("pass_threshold", 0.8))
@@ -894,8 +900,6 @@ def render_run_evaluation() -> None:
             )
             top_k = int(profile_settings.get("top_k", 3))
             retrieval_mode = "vector"
-            use_mock_retriever = False
-            use_mock_tools = False
             if evaluation_type == "rag":
                 top_k = st.number_input(
                     "Top K",
@@ -909,17 +913,6 @@ def render_run_evaluation() -> None:
                     ["vector", "hybrid"],
                     key="run_retrieval_mode",
                     help="Vector uses embeddings; hybrid can combine vector and keyword retrieval when supported.",
-                )
-                use_mock_retriever = st.checkbox(
-                    "Use mock retriever",
-                    key="run_mock_retriever",
-                    help="Uses bundled deterministic contexts instead of Pinecone. Useful for sandbox demos only.",
-                )
-            if evaluation_type == "agent_tool_use":
-                use_mock_tools = st.checkbox(
-                    "Use mock tools",
-                    key="run_mock_tools",
-                    help="Uses deterministic local tool answers. Disable it to evaluate provider-selected tool calls.",
                 )
 
         if evaluation_type == "rag":
@@ -964,19 +957,16 @@ def render_run_evaluation() -> None:
             pinecone_api_key = pinecone_col1.text_input(
                 "Pinecone API key",
                 type="password",
-                disabled=use_mock_retriever,
                 key="run_pinecone_api_key",
                 help="Required for real vector retrieval and document ingestion.",
             )
             pinecone_index_name = pinecone_col2.text_input(
                 "Pinecone index name",
-                disabled=use_mock_retriever,
                 key="run_pinecone_index_name",
                 help="Target Pinecone index for retrieval.",
             )
             pinecone_namespace = pinecone_col3.text_input(
                 "Pinecone namespace",
-                disabled=use_mock_retriever,
                 key="run_pinecone_namespace",
                 help="Optional namespace to isolate this app's documents.",
             )
@@ -986,11 +976,10 @@ def render_run_evaluation() -> None:
                     "Upload Markdown or text files",
                     type=["md", "txt"],
                     accept_multiple_files=True,
-                    disabled=use_mock_retriever,
                 )
-                pasted_doc = st.text_area("Or paste a document", height=160, disabled=use_mock_retriever)
-                pasted_title = st.text_input("Pasted document title", "Manual document", disabled=use_mock_retriever)
-                if st.button("Ingest RAG documents", disabled=use_mock_retriever):
+                pasted_doc = st.text_area("Or paste a document", height=160)
+                pasted_title = st.text_input("Pasted document title", "Manual document")
+                if st.button("Ingest RAG documents"):
                     documents = []
                     for uploaded in uploaded_docs or []:
                         documents.append(
@@ -1020,14 +1009,6 @@ def render_run_evaluation() -> None:
                             st.success(f"Ingested {ingest_result['chunks']} chunks into {ingest_result['index_name']}.")
                         except requests.RequestException as exc:
                             st.error(f"Ingestion failed: {request_error_message(exc)}")
-        else:
-            st.session_state["run_mock_retriever"] = False
-            if evaluation_type != "agent_tool_use":
-                st.session_state["run_mock_tools"] = False
-
-    use_mock_retriever = bool(st.session_state.get("run_mock_retriever", False)) if evaluation_type == "rag" else False
-    use_mock_tools = bool(st.session_state.get("run_mock_tools", False)) if evaluation_type == "agent_tool_use" else False
-
     payload = {
         "dataset_name": dataset_name,
         "evaluation_type": evaluation_type,
@@ -1053,8 +1034,8 @@ def render_run_evaluation() -> None:
         "similarity_threshold": similarity_threshold,
         "retrieval_mode": retrieval_mode,
         "reranker_enabled": reranker_enabled,
-        "use_mock_retriever": use_mock_retriever,
-        "use_mock_tools": use_mock_tools,
+        "use_mock_retriever": False,
+        "use_mock_tools": False,
     }
     include_if_present(payload, "provider_api_key", provider_api_key)
     include_if_present(payload, "azure_openai_endpoint", azure_openai_endpoint)
@@ -1069,13 +1050,16 @@ def render_run_evaluation() -> None:
         st.subheader("Readiness")
         readiness = [
             ("Dataset", dataset_name),
-            ("Provider", "UI key supplied" if provider_api_key else "Using backend environment if configured"),
+            ("Provider", f"{model_provider} / {model_name}"),
+            ("Provider key", "UI key supplied" if provider_api_key else "Using backend environment if configured"),
+            ("Sampling", f"temperature {temperature}"),
+            ("Judge", JUDGE_LABELS.get(judge_type, judge_type)),
             ("Prompt", prompt_label),
         ]
         if evaluation_type == "rag":
-            readiness.append(("Retriever", "Mock retriever enabled" if use_mock_retriever else "Pinecone settings required"))
+            readiness.append(("Retriever", "Pinecone-backed retrieval"))
         if evaluation_type == "agent_tool_use":
-            readiness.append(("Tools", "Mock tool answers enabled" if use_mock_tools else "Provider selects tools"))
+            readiness.append(("Tools", "Provider selects tools"))
         readiness.append(("Tracing", "LangSmith enabled for this run" if langsmith_api_key else "Tracing uses backend environment if configured"))
         st.dataframe([{"area": area, "state": state} for area, state in readiness], use_container_width=True, hide_index=True)
 
@@ -1095,7 +1079,7 @@ def render_run_evaluation() -> None:
             if preflight["ready"]:
                 st.success("Setup is ready for this run.")
             else:
-                st.warning("Resolve blocked checks before running, or use the relevant sandbox option.")
+                st.warning("Resolve blocked checks before running.")
         if run_col.button("Run Evaluation", type="primary", use_container_width=True):
             with st.spinner("Running evaluation..."):
                 try:
@@ -1142,15 +1126,15 @@ def render_prompt_experiments() -> None:
     provider_api_key = key_col.text_input("Provider API key", type="password", key="ab_key")
     profile_names = [profile["profile_name"] for profile in profiles]
     profile_name = st.selectbox("Evaluation profile", profile_names, index=select_index(profile_names, "Balanced"), key="ab_profile")
-    use_mock_retriever = st.checkbox("Use mock retriever", value=evaluation_type == "rag", key="ab_mock_retriever")
-    use_mock_tools = st.checkbox("Use mock tools", value=evaluation_type == "agent_tool_use", key="ab_mock_tools")
 
     name_a, version_a = prompt_a_label.split(":", 1)
     name_b, version_b = prompt_b_label.split(":", 1)
     base_request = build_basic_run_payload(dataset_name, evaluation_type, name_a, version_a, model_provider, model_name)
     base_request["evaluation_profile"] = profile_name
-    base_request["use_mock_retriever"] = use_mock_retriever
-    base_request["use_mock_tools"] = use_mock_tools
+    base_request["temperature"] = 0.7
+    base_request["judge_type"] = "llm_as_judge"
+    base_request["use_mock_retriever"] = False
+    base_request["use_mock_tools"] = False
     include_if_present(base_request, "provider_api_key", provider_api_key)
     payload = {
         "base_request": base_request,
@@ -1334,14 +1318,9 @@ def render_failure_analysis() -> None:
             st.dataframe(category["cases"], use_container_width=True)
     st.subheader("Rerun Failed Cases")
     rerun_key = st.text_input("Provider API key for rerun", type="password", key="rerun_failed_key")
-    rerun_mock_retriever = st.checkbox("Force mock retriever for rerun", value=True, key="rerun_mock_retriever")
-    rerun_mock_tools = st.checkbox("Force mock tools for rerun", value=True, key="rerun_mock_tools")
     if st.button("Rerun only failed cases", use_container_width=True):
         try:
-            payload = {
-                "use_mock_retriever": rerun_mock_retriever,
-                "use_mock_tools": rerun_mock_tools,
-            }
+            payload = {"use_mock_retriever": False, "use_mock_tools": False}
             include_if_present(payload, "provider_api_key", rerun_key)
             rerun = api_post(f"/evaluations/{run_id}/rerun-failures", payload)
             st.success(f"Created failed-case rerun: {rerun['run_id']}")
@@ -1788,8 +1767,8 @@ def render_provider_settings() -> None:
     include_if_present(payload, "pinecone_api_key", pinecone_api_key)
     include_if_present(payload, "pinecone_index_name", pinecone_index_name)
     include_if_present(payload, "langsmith_api_key", langsmith_api_key)
-    payload["use_mock_retriever"] = evaluation_type == "rag" and not pinecone_index_name
-    payload["use_mock_tools"] = evaluation_type == "agent_tool_use"
+    payload["use_mock_retriever"] = False
+    payload["use_mock_tools"] = False
     if st.button("Validate setup", type="primary", use_container_width=True):
         try:
             preflight = api_post("/setup/preflight", payload)

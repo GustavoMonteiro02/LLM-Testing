@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     app_name: str = "LLM Evaluation & Guardrails Lab"
     openai_api_key: Optional[str] = None
     anthropic_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None
     langchain_api_key: Optional[str] = None
     langchain_tracing_v2: bool = True
     langchain_project: str = "llm-evaluation-guardrails-lab"

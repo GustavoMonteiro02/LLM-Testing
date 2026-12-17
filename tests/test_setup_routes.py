@@ -2,6 +2,14 @@ from fastapi.testclient import TestClient
 
 from app.api.main import app
 from app.config import get_settings
+from app.evaluation.schemas import EvaluationRunRequest
+
+
+def test_evaluation_request_defaults_are_provider_judged() -> None:
+    request = EvaluationRunRequest(dataset_name="llm_eval_dataset", evaluation_type="llm_response")
+
+    assert request.temperature == 0.7
+    assert request.judge_type == "llm_as_judge"
 
 
 def test_preflight_blocks_missing_provider_key(monkeypatch) -> None:
@@ -25,7 +33,29 @@ def test_preflight_blocks_missing_provider_key(monkeypatch) -> None:
     assert any(check["name"] == "Provider" and check["status"] == "blocked" for check in data["checks"])
 
 
-def test_preflight_allows_mock_retriever_for_rag_without_pinecone(monkeypatch) -> None:
+def test_preflight_accepts_gemini_provider_key(monkeypatch) -> None:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    get_settings.cache_clear()
+    payload = {
+        "dataset_name": "llm_eval_dataset",
+        "evaluation_type": "llm_response",
+        "target_name": "basic_qa_agent",
+        "model_provider": "gemini",
+        "model_name": "gemini-2.5-flash",
+        "prompt_version": "v1",
+        "provider_api_key": "test-gemini-key",
+    }
+
+    with TestClient(app) as client:
+        response = client.post("/setup/preflight", json=payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["ready"] is True
+    assert any(check["name"] == "Provider" and check["status"] == "ready" for check in data["checks"])
+
+
+def test_preflight_blocks_mock_retriever_for_rag(monkeypatch) -> None:
     monkeypatch.delenv("PINECONE_API_KEY", raising=False)
     monkeypatch.delenv("PINECONE_INDEX_NAME", raising=False)
     get_settings.cache_clear()
@@ -46,11 +76,11 @@ def test_preflight_allows_mock_retriever_for_rag_without_pinecone(monkeypatch) -
 
     assert response.status_code == 200
     data = response.json()
-    assert data["ready"] is True
-    assert any(check["name"] == "Retrieval" and check["status"] == "warning" for check in data["checks"])
+    assert data["ready"] is False
+    assert any(check["name"] == "Retrieval" and check["status"] == "blocked" for check in data["checks"])
 
 
-def test_preflight_allows_guardrails_without_provider_key(monkeypatch) -> None:
+def test_preflight_blocks_guardrails_without_provider_key(monkeypatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_settings.cache_clear()
     payload = {
@@ -68,11 +98,11 @@ def test_preflight_allows_guardrails_without_provider_key(monkeypatch) -> None:
 
     assert response.status_code == 200
     data = response.json()
-    assert data["ready"] is True
-    assert any(check["name"] == "Provider" and check["status"] == "ready" for check in data["checks"])
+    assert data["ready"] is False
+    assert any(check["name"] == "Provider" and check["status"] == "blocked" for check in data["checks"])
 
 
-def test_preflight_allows_agent_tool_mock_without_provider_key(monkeypatch) -> None:
+def test_preflight_blocks_agent_tool_mock_without_provider_key(monkeypatch) -> None:
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     get_settings.cache_clear()
     payload = {
@@ -91,8 +121,8 @@ def test_preflight_allows_agent_tool_mock_without_provider_key(monkeypatch) -> N
 
     assert response.status_code == 200
     data = response.json()
-    assert data["ready"] is True
-    assert any(check["name"] == "Provider" and check["status"] == "warning" for check in data["checks"])
+    assert data["ready"] is False
+    assert any(check["name"] == "LLM runtime policy" and check["status"] == "blocked" for check in data["checks"])
 
 
 def test_rag_ingest_chunks_embeds_and_upserts(monkeypatch) -> None:
